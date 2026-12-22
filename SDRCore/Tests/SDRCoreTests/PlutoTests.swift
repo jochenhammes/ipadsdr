@@ -372,7 +372,7 @@ private final class Bench: Sendable {
         #expect(await bench.isOver())
         // 0,2 s aus der Mitte demodulieren
         let sent = bench.pluto.emissions.filter { $0.attenuation == -20 }.dropFirst(60).prefix(20).flatMap(\.samples)
-        #expect(sent.count == 20 * 2 * 30_720)
+        try #require(sent.count == 20 * 2 * 30_720)
         let hub = (1..<sent.count / 2).map { n in
             let (a, b) = (Double(sent[2 * n - 2]), Double(sent[2 * n - 1])), (c, d) = (Double(sent[2 * n]), Double(sent[2 * n + 1]))
             return Float(atan2(d * a - c * b, c * a + d * b) * 3_072_000 / (2 * .pi))

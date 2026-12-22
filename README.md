@@ -1,24 +1,36 @@
 # iPadSDR
 
-SDR-Empfänger für iPads mit M-Chip, in der Bedienung an SDR++ angelehnt:
+SDR-App für iPads mit M-Chip, in der Bedienung an SDR++ angelehnt:
 Spektrum, Wasserfall, verschiebbarer Kanal, WFM (Stereo), NFM, AM, DSB, USB, LSB
-und CW. Der Name ist ein Arbeitstitel. Fahrplan: [PLAN.md](PLAN.md).
+und CW; mit dem ADALM-PLUTO auch Senden in SSB und NFM. Der Name ist ein Arbeitstitel. Fahrplan: [PLAN.md](PLAN.md).
 
-Die App empfängt über **rtl_tcp**, also von
-[RTLBridge](https://github.com/arvedviehweger/RTL-SDR-USB-iPadOS) auf demselben iPad
-oder von einem Rechner im Netz. Ohne Empfänger läuft sie mit einer eingebauten
-**Simulation** erfundener Sender.
+| Quelle | |
+|---|---|
+| **ADALM-PLUTO** | direkt am USB-C-Anschluss (USB-Modus NCM, [PLAN.md 6.1](PLAN.md#61-einmalig-am-pluto-einrichten-am-rechner)) oder im Netz |
+| **rtl_tcp** | [RTLBridge](https://github.com/arvedviehweger/RTL-SDR-USB-iPadOS) auf demselben iPad oder ein Rechner im Netz |
+| **Simulation** | erfundene Sender und ein Übungssender, ohne Hardware |
 
-Geplant ist der **ADALM-PLUTO** als zweites Gerät: Empfang, dazu Senden in SSB und NFM.
+> **Stand:** Alles ist gegen Simulationen geprüft, nichts bisher an echten Geräten.
+
+## Senden
+
+Nur mit Amateurfunkzulassung, und nur auf 2 m, 70 cm und 23 cm; außerhalb sperrt die App.
+Der Sender ist beim Verbinden, beim Loslassen der Taste, bei jedem Fehler und beim Verlassen der App
+aus, jeweils beim Gerät nachgelesen. Nach einem **Absturz der App** beim Senden kann sie das
+nicht mehr: Dafür gibt es den Wächter [`Pluto/waechter.sh`](Pluto/waechter.sh), der auf dem Pluto läuft.
+
+Der Pluto hat keine Filter am Ausgang und sendet Oberwellen. Die ersten Versuche gehören an einen
+Abschlusswiderstand, die Reihenfolge steht in [PLAN.md](PLAN.md#7-meilensteine) unter M5.
 
 ## Aufbau
 
 | Ordner | Inhalt | läuft auf |
 |---|---|---|
-| `SDRCore/Sources/SDRCore` | Signalverarbeitung, rtl_tcp-Client, Abstimmregeln, App-Modell | Linux, macOS, iPadOS |
-| `SDRCore/Sources/SDRSimulation` | rtl_tcp-Server mit erfundenen Sendern | Linux, macOS |
+| `SDRCore/Sources/SDRCore` | Signalverarbeitung, Geräte, Sendekette, Abstimmregeln, App-Modell | Linux, macOS, iPadOS |
+| `SDRCore/Sources/SDRSimulation` | simulierter rtl_tcp-Server und simulierter Pluto | Linux, macOS |
 | `SDRCore/Sources/sdrtool` | Kommandozeilenwerkzeug | Linux, macOS |
-| `App` | SwiftUI-Oberfläche, Metal-Grafik, Tonausgabe | iPadOS 26 |
+| `App` | SwiftUI-Oberfläche, Metal-Grafik, Ton und Mikrofon | iPadOS 26 |
+| `Pluto` | Wächter, der auf dem Pluto selbst läuft | Pluto |
 | `AppUITests` | Bedienung der App im Simulator | Xcode |
 
 Alles, was nicht Bildschirm oder Lautsprecher ist, liegt in `SDRCore` und wird
@@ -37,6 +49,15 @@ swift run sdrtool serve &
 swift run sdrtool receive --frequency 100,3 --mode wfm --seconds 10 --wav ton.wav --png wasserfall.png
 ```
 
+Mit einem Pluto, echt oder simuliert (`sdrtool serve --pluto`, dann `127.0.0.1`):
+
+```sh
+swift run sdrtool safe --pluto 192.168.2.1                # Sender aus und nachlesen
+swift run sdrtool receive --pluto 192.168.2.1 --frequency 433,5 --mode nfm --seconds 600
+# Sendet einen Ton! Zuerst in einen Abschlusswiderstand.
+swift run sdrtool transmit --pluto 192.168.2.1 --frequency 433,5 --callsign … --seconds 5 --really-transmit
+```
+
 `sdrtool serve --lan` stellt die Simulation auch dem iPad im selben Netz bereit.
 
 ## CI
@@ -49,7 +70,13 @@ iPad-Simulator. Die Bildschirmfotos hängen als `fotos-…` am Lauf.
 1. `iPadSDR.xcodeproj` in Xcode 26 öffnen. Fehlt dort die Metal-Toolchain, lädt sie
    `xcodebuild -downloadComponent MetalToolchain`.
 2. Unter *Signing & Capabilities* für das Ziel `iPadSDR` das eigene Team wählen und bei
-   Bedarf die Bundle-ID ändern. Sonderrechte braucht die App für rtl_tcp nicht.
+   Bedarf die Bundle-ID ändern. Sonderrechte braucht die App nicht, ein kostenloses Apple-Konto genügt.
 3. iPad wählen und starten.
 4. In RTLBridge unter *Network* den Server einschalten, dann in iPadSDR als Quelle
    `rtl_tcp` mit `127.0.0.1` und Port `1234` wählen.
+   Oder den Pluto anstecken und die Quelle `Pluto` wählen.
+
+## Lizenz
+
+[Apache License 2.0](LICENSE). Teile der Sendekette stammen aus
+[pluto-tx](https://github.com/jochenhammes/pluto-tx), von dessen Urheber dafür freigegeben ([NOTICE](NOTICE)).

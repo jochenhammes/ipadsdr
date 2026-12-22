@@ -22,6 +22,7 @@ jobs:
       # Nacheinander: Die Echtzeit-Tests vertragen keine Last daneben.
       - run: swift test --no-parallel
         working-directory: SDRCore
+      - run: sh Pluto/waechter-test.sh
 
   app:
     name: Simulator (${{ matrix.gruppe }})

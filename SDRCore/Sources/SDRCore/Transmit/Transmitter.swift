@@ -325,8 +325,10 @@ public final class Transmitter: Sendable {
             count += 1
             var status = run.status
             status.sequence = count
-            handlers.status(status)
+            // Erst freigeben, dann melden: Auf die Meldung hin kann sofort die
+            // nächste Sendung kommen.
             current.withLock { $0 = nil }
+            handlers.status(status)
         }
     }
 

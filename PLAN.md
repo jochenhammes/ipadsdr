@@ -6,8 +6,8 @@ Stand: 22.12.2026. Grundlage: [arvedviehweger/RTL-SDR-USB-iPadOS](https://github
 ## 1. Kurzfassung
 
 Eine App im Stil von SDR++ für zwei Geräte: **RTL-SDR** (Empfang) und **ADALM-PLUTO**
-(Empfang sowie Senden in SSB und NFM). Spektrum, Wasserfall und Empfang sind gebaut und
-unter Linux und im Simulator geprüft, noch nicht am echten iPad.
+(Empfang sowie Senden in SSB und NFM). Empfang und Senden sind gebaut und
+unter Linux und im Simulator geprüft, aber noch nicht an echten Geräten.
 
 Drei Wege zu den IQ-Daten, alle hinter derselben Schnittstelle:
 
@@ -18,7 +18,7 @@ Drei Wege zu den IQ-Daten, alle hinter derselben Schnittstelle:
 | Kostenloses Apple-Konto | genügt | genügt | vermutlich nicht |
 | Senden | nein | **ja** | nein |
 | Unter Linux testbar | ja | ja | nein |
-| Rolle | **fertig** | **als Nächstes** | wahlfrei, später |
+| Rolle | **gebaut** | **gebaut** | wahlfrei, später |
 
 Den USB-Zugriff auf den RTL-SDR löst
 [RTLBridge](https://apps.apple.com/us/app/rtlbridge/id6823332375), kostenlos im App Store
@@ -43,7 +43,7 @@ und zwei Treiber würden um denselben Stick konkurrieren.
  IQ-Quelle (Protokoll IQSource)
  ├─ RTLTCPSource     (Sockets)
  ├─ SimulatedSource  (erfundene Sender)
- ├─ PlutoSource      (iiod über Sockets; folgt in M3)
+ ├─ PlutoSource      (iiod über Sockets)
  └─ RTLBridgeSource  (IOKit, RTLSDRShared.h; wahlfrei)
         │ I/Q als u8 oder s16
         ▼
@@ -186,8 +186,9 @@ Textprotokoll umfasst wenige Befehle:
 | `cf-ad9361-lpc` | Empfangsdaten |
 | `cf-ad9361-dds-core-lpc` | Sendedaten |
 
-**Drei getrennte Verbindungen:** Empfangsdaten, Sendedaten, Steuerung. Die Steuerung darf nie
-hinter einem blockierten Datenstrom warten, denn über sie wird abgeschaltet.
+**Vier getrennte Verbindungen:** Empfangsdaten, Sendedaten, Einstellungen des Empfängers und eine
+nur für Oszillator und Dämpfung des Senders. Diese darf nie hinter etwas anderem warten,
+denn über sie wird abgeschaltet.
 
 - **Abtastrate 3,072 MS/s** für RX und TX gemeinsam: Beide hängen im AD9361 am selben Takt;
   verschiedene Raten waren schon in `pluto-tx` ein ungelöstes Problem. 3,072 MS/s ist
@@ -198,14 +199,14 @@ hinter einem blockierten Datenstrom warten, denn über sie wird abgeschaltet.
   Verwechselt man das, ist das Signal um 24 dB falsch.
 - Verstärkung von Hand 0–73 dB oder AGC des Chips (`slow_attack`).
 
-### 6.3 Umbauten am vorhandenen Code
+### 6.3 Umbauten am vorhandenen Code ✅
 
-| Heute | Künftig |
+| Vorher | Jetzt |
 |---|---|
 | `IQSink` liefert immer `u8` | Datenformat dazu: `u8` oder `s16` mit Vollausschlag |
-| Feste RTL-Raten in `DeviceSettings` | Fähigkeiten je Gerät: Bereich, Raten, Verstärkung, Extras, `canTransmit` |
+| Feste RTL-Raten in `DeviceSettings` | Fähigkeiten je Gerät: Bereich, Raten, Verstärkung, Extras, `transmitPort` |
 | `SourceKind` = Simulation, rtl_tcp | plus `pluto` mit eigenen gemerkten Einstellungen |
-| `SDRSimulation` = rtl_tcp-Server | plus **simulierter Pluto** (iiod) mit Rückweg TX → RX |
+| `SDRSimulation` = rtl_tcp-Server | plus **simulierter Pluto** (iiod), der aufzeichnet, was in die Antenne ginge |
 
 ### 6.4 Senden: Signalweg
 
@@ -218,16 +219,19 @@ Mikrofon 48 kHz
   ► Rauschtor ► AGC (höchstens ×4) ► Kompressor 4:1 ab −18 dB ► Mikrofonregler
   ► weicher Begrenzer 20:1 ab −3 dB ► harter Begrenzer ±1
         │
-        ├─ SSB: Hilbert, 401 Koeffizienten, bei 48 kHz ► USB oder LSB
+        ├─ SSB: +12 dB ► komplexer Bandpass bei 48 kHz (nur USB oder LSB) ► Spitzenbegrenzer
         │
-        └─ NFM: +12 dB ► Preemphasis 750 µs ► Begrenzer 0,75 ► Tiefpass 3 kHz
+        └─ NFM: +12 dB ► Preemphasis 750 µs ► Begrenzer 0,75 ► Tiefpass 3 kHz ► Spitzenbegrenzer
                 ► + CTCSS/DCS (12 % des Hubs) ► FM, Hub ±2,5 oder ±5 kHz
         │
         ▼
   Hochsetzen ×64 auf 3,072 MS/s ► Sendetor ► s16 ► WRITEBUF
 ```
 
-- **Hilbert bei 48 kHz, nicht bei der Senderate:** sonst entstehen beide Seitenbänder.
+- **Seitenbandfilter bei 48 kHz, nicht bei der Senderate:** sonst entstehen beide Seitenbänder.
+  Statt Hilbert-Filter wie in `pluto-tx` ein komplexer Bandpass: Er entfernt zugleich, was der Begrenzer
+  neben dem Kanal erzeugt.
+- **Spitzenbegrenzer mit Vorausschau** (neu): So bleibt der Hub sicher unter dem Sollwert, ohne hart zu kappen.
 - **Sendetor ganz am Ende:** FM aus Stille ist ein voller Träger. Nur das Mikrofon stumm zu schalten reicht nicht.
 - **Digital nahe Vollausschlag, Leistung über die Dämpfung** (0 bis −89,75 dB).
 - Relaisbetrieb: Ablage −600 kHz (2 m) und −7,6 MHz (70 cm), CTCSS/DCS, 1750-Hz-Rufton.
@@ -253,14 +257,14 @@ Grundsatz aus `pluto-tx`: Das Schließen des Datenstroms schaltet den Sender **n
 Dämpfung allein lässt Reste des Trägers durch. Sicher ist nur **Dämpfung −89,75 dB und
 Sende-Oszillator aus** (`powerdown = 1`).
 
-`TransmitGuard` besitzt die Steuerverbindung und ist die einzige Stelle, die den Sender ein-
-oder ausschalten darf:
+`Transmitter` ist die einzige Stelle, die den Sender einschaltet; `PlutoTransmitter` hat dafür die
+eigene Verbindung. Ein Thread sendet, ein zweiter überwacht ihn:
 
 | | Reihenfolge |
 |---|---|
 | Verbinden | **zuerst sicherer Zustand**, dann alles andere |
-| PTT drücken | prüfen ► Daten (Stille) laufen ► Oszillator an ► einrasten lassen ► Tor auf ► Dämpfung auf Sollwert |
-| PTT loslassen | Tor zu ► Dämpfung −89,75 ► Oszillator aus ► zurücklesen |
+| PTT drücken | prüfen ► abschalten ► Daten (Stille) laufen ► Oszillator an, abgleichen, zurücklesen ► Dämpfung auf Sollwert ► Tor weich auf |
+| PTT loslassen | Tor weich zu ► warten, bis alles gesendet ist ► Dämpfung −89,75 ► Oszillator aus ► zurücklesen |
 | Fehler, NOT-AUS | Dämpfung und Oszillator, jeder Schritt unabhängig vom anderen, wiederholbar |
 
 Abgeschaltet wird bei:
@@ -276,27 +280,33 @@ Weitere Regeln:
   `pluto-tx` ist das eine Sperre, keine Warnung. Start mit 2 m, 70 cm und 23 cm; weitere Bänder erst nach
   Abgleich mit der AFuV.
 - **Leistungsgrenze −20 dB** wie in `pluto-tx`, mehr nur nach eigenem Entsperren.
-- Angezeigt wird der **zurückgelesene** Zustand des Geräts (alle 500 ms), nicht der Sollwert.
-- Jeder Tastendruck bekommt eine laufende Nummer. Ein alter Zeitgeber darf die nächste Sendung nicht beenden.
+- Alle 500 ms wird das Gerät **zurückgelesen**. Steht es anders als verlangt, wird abgeschaltet.
+- Lässt sich das Abschalten nicht bestätigen, sagt die App das bildschirmfüllend und versucht es weiter.
+- Jeder Tastendruck ist ein eigener Vorgang. Ein verspäteter Schritt eines alten kann nichts mehr einschalten.
 - „Senden aktiv" wird nie gespeichert.
 
 **Restrisiko:** Stürzt die App beim Senden ab, kann sie nicht mehr abschalten. Der Oszillator
 bliebe an. Beim Abziehen des USB-Kabels verliert der Pluto den Strom, mit eigenem Netzteil oder
-im Netzwerk nicht. Gegenmittel ist ein kleiner **Wächter auf dem Pluto**: läuft der Oszillator länger als
-eine Sekunde ohne aktiven Sendepuffer, schaltet er in den sicheren Zustand. Vor Betrieb
-mit Endstufe Pflicht.
+im Netzwerk nicht. Gegenmittel ist der **Wächter auf dem Pluto**
+([`Pluto/waechter.sh`](Pluto/waechter.sh), Anleitung darin): Läuft der Oszillator etwa zwei Sekunden
+ohne aktiven Sendepuffer, schaltet er in den sicheren Zustand. Vor Betrieb mit Endstufe Pflicht. Er ist an
+einem nachgebauten Geräteverzeichnis geprüft, am Pluto noch nicht.
 
 ### 6.6 Senden: Oberfläche
 
+Abschnitt „Senden" in der Seitenleiste: Rufzeichen, Zulassung, **Sendebereit**, Leistung, Hub,
+Unterton, Relaisablage, Mikrofon, Höchstdauer. Erst mit „Sendebereit" läuft das Mikrofon, und unter
+dem Wasserfall erscheint die Sendeleiste:
+
 ```
-┌─ Senden ──────────────────────────────┐
-│ 432,150.000  USB   Ablage: keine      │   PTT halten, Doppeltipp rastet ein
-│ Leistung ━━━━●───────┆ −30 dB         │   Leertaste = PTT (nicht in Textfeldern)
-│ Mikrofon ▮▮▮▮▮▯▯▯   Kompr. an         │   Beim Senden: roter Rahmen, Restzeit,
-│ Gerät: Oszillator aus, −89,75 dB      │   Empfang stumm, Abstimmung gesperrt,
-│ [        PTT        ]   [ NOT-AUS ]   │   Spektrum zeigt das eigene Signal
-└───────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────┐
+│ [NOT-AUS]  SENDET              12 / 180 s   [1750]  [ Senden ] │  halten, wahlweise einrastend
+│            ▮▮▮▮▮▯▯▯  145,5 MHz · NFM · −40 dB                  │  Esc oder ⌘. = NOT-AUS
+└───────────────────────────────────────────────────────────────┘
 ```
+
+Beim Senden: roter Rahmen, Empfang stumm, Abstimmung gesperrt, das Spektrum zeigt das eigene Signal.
+Noch offen: Leertaste als Sendetaste.
 
 Halbduplex: Beim Senden pausiert der Empfang. Betriebsart und Frequenz kommen vom VFO. Eine
 Erinnerung an das Rufzeichen erscheint spätestens alle zehn Minuten.
@@ -305,8 +315,9 @@ Erinnerung an das Rufzeichen erscheint spätestens alle zehn Minuten.
 
 Der Oszillator eines Standard-Pluto darf um ±25 ppm abweichen, auf 70 cm rund ±11 kHz. Für NFM ist das
 grenzwertig, für SSB unbrauchbar. Deshalb **kein SSB-Senden ohne Abgleich**: Ein bekanntes Signal (Bake,
-Relais) im Wasserfall antippen, Sollfrequenz eingeben, die App rechnet die ppm. Vorzeichen wie in
-`pluto-tx`: positiv heißt, das Gerät läuft zu hoch. Derselbe Wert gilt für RX und TX.
+Relais) im Wasserfall antippen, Sollfrequenz eingeben, die App rechnet die ppm. Vorzeichen:
+positiv heißt, der Oszillator schwingt zu schnell; **beim Empfang erscheint dann alles zu tief**. Das Beispiel
+in `freq_correction.py` von `pluto-tx` nennt es umgekehrt (die Formel dort stimmt). Derselbe Wert gilt für RX und TX.
 
 ### 6.8 Was aus `pluto-tx` kommt
 
@@ -316,7 +327,7 @@ Prüfungen**, neu geschrieben in Swift:
 
 | Datei in `pluto-tx` | Verwendung |
 |---|---|
-| `pluto_tx/safety.py`, `devices/pluto.py` | Vorlage für `TransmitGuard`: sicherer Zustand, Reihenfolge, Rücklesen |
+| `pluto_tx/safety.py`, `devices/pluto.py` | Vorlage für `Transmitter` und `PlutoTransmitter`: sicherer Zustand, Reihenfolge, Rücklesen |
 | `pluto_tx/dynamics.py` | Kompressor und Begrenzer, fast 1:1 übertragbar |
 | `pluto_tx/emphasis.py`, `freq_correction.py` | reine Formeln, 1:1 |
 | `pluto_tx/dcs.py`, CTCSS-Tabelle in `config.py` | Codes, Golay-Wort, nahtlose Schleife |
@@ -328,9 +339,8 @@ Prüfungen**, neu geschrieben in Swift:
 Nicht übernommen: GNU-Radio-Blöcke, gr-iio, Oberfläche, Digimodes. FT8, JS8, APRS, M17 und
 andere wären später möglich, dann mit eigener Lizenzprüfung.
 
-**Lizenz:** `pluto-tx` steht unter GPLv3. Als Urheber kannst du deine eigenen Teile auch anders
-freigeben; die Tabelle nennt nur solche. `js8_tables.py` stammt dagegen aus JS8Call und bleibt GPL. Vor der
-Übernahme legen wir fest, unter welcher Lizenz dieses Repo steht (Abschnitt 10).
+**Lizenz:** `pluto-tx` steht unter GPLv3. Die Teile in der Tabelle hat ihr Urheber für dieses Repo unter
+Apache 2.0 freigegeben (siehe [`NOTICE`](NOTICE)). `js8_tables.py` stammt aus JS8Call und bleibt GPL.
 
 ## 7. Meilensteine
 
@@ -349,17 +359,19 @@ WFM mit Stereo, NFM, AM, DSB, USB, LSB, CW; Rauschsperre, AGC, Verstärkung, ppm
 Direct Sampling, Lesezeichen, Bandplan, gespeicherte Einstellungen.
 *Fertig, wenn:* ein echter Sender auf dem iPad zehn Minuten ohne Aussetzer spielt.
 
-**M3 – Pluto empfangen** (Linux, ohne Mac)
+**M3 – Pluto empfangen** ✅ (am Gerät noch offen)
 iiod-Client, simulierter Pluto, `PlutoSource`, Geräte-Fähigkeiten, Frequenzabgleich,
-`sdrtool pluto` für die Kommandozeile. **Schon beim Verbinden wird der Sender abgeschaltet.**
+`sdrtool receive --pluto`. **Schon beim Verbinden wird der Sender abgeschaltet.** Der simulierte
+Pluto ist mit den echten Programmen von libiio 0.25 gegengeprüft.
 *Fertig, wenn:* `sdrtool` am echten Pluto unter Linux zehn Minuten lückenlos empfängt.
 
-**M4 – Sendekette** (Linux, ohne Mac, ohne HF)
-Tonaufbereitung, SSB, NFM, CTCSS/DCS, `TransmitGuard`, Bandsperre; alles gegen den simulierten Pluto.
-*Fertig, wenn:* der eigene Empfänger das eigene Signal hört und die Prüfungen aus Abschnitt 9 bestehen.
+**M4 – Sendekette** ✅ (ohne HF)
+Tonaufbereitung, SSB, NFM, CTCSS/DCS, 1750 Hz, Ablaufsteuerung, Bandsperre, Oberfläche, Wächter.
+Die Prüfungen aus Abschnitt 9 bestehen gegen den simulierten Pluto. **Noch nie an echter Hardware gelaufen.**
 
 **M5 – Senden am Gerät**, streng in dieser Reihenfolge:
-1. `sdrtool` am Pluto mit Abschlusswiderstand: Einschalten, Abschalten, jeder Fehlerfall, Restträger.
+1. `sdrtool safe` und `sdrtool transmit` am Pluto mit Abschlusswiderstand: Einschalten, Abschalten,
+   Kabel ziehen, Restträger.
 2. Wächter auf dem Pluto; App beim Senden abschießen und Verbindung trennen.
 3. Per Kabel und Dämpfungsglied auf den zweiten Empfänger: Hub, Bandbreite, Seitenband, Oberwellen.
 4. Oberfläche und Mikrofon auf dem iPad, wieder am Abschlusswiderstand.
@@ -439,15 +451,13 @@ Später möglich: CW-Senden, Rauschunterdrückung, Scanner, Digimodes.
 
 ## 10. Offene Fragen
 
-1. **Lizenz dieses Repos?** Nötig, bevor Teile aus `pluto-tx` einfließen. GPLv3 ist am einfachsten,
-   passt aber schlecht zum App Store. Apache 2.0 oder MIT hält beides offen; dafür gibst du deine
-   übernommenen Teile entsprechend frei.
-2. Pluto oder Pluto+, welche Firmware, schon auf 70–6000 MHz umgestellt?
-3. Welche Bänder zuerst, und kommt eine Endstufe dahinter? Dann ist der Wächter Pflicht.
-4. Womit lässt sich messen (Spektrumanalysator, zweiter Empfänger, Dämpfungsglieder)?
-5. Welcher RTL-Stick (V3, V4, generisch)?
+1. Pluto oder Pluto+, welche Firmware, schon auf 70–6000 MHz umgestellt?
+2. Welche Bänder zuerst, und kommt eine Endstufe dahinter? Dann ist der Wächter Pflicht.
+3. Womit lässt sich messen (Spektrumanalysator, zweiter Empfänger, Dämpfungsglieder)?
+4. Welcher RTL-Stick (V3, V4, generisch)?
 
-Geklärt: Mac mit Apple-Chip und iPad sind da, ein bezahltes Entwicklerkonto nicht.
+Geklärt: Mac mit Apple-Chip und iPad sind da, ein bezahltes Entwicklerkonto nicht. Lizenz ist
+Apache 2.0.
 
 ## 11. Quellen zum Pluto
 
