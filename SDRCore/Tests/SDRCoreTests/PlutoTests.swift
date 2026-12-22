@@ -64,6 +64,46 @@ private final class Bench: Sendable {
     func isOver() async -> Bool { await eventually { !self.transmitter.isBusy && self.pluto.isDark } }
 }
 
+/// Schreibt die Schritte mit und unterbricht, während der erste Block auf Sendung geht.
+private final class InterruptingPort: TransmitPort {
+    let steps = Mutex<[String]>([])
+    let onAir = Mutex<(@Sendable () -> Void)?>(nil)
+    private let state = Mutex(TransmitterState.safe)
+
+    let sampleRate = 3_072_000
+    let queuedBlocks = 1
+
+    func makeSafe() -> Bool {
+        steps.withLock { $0.append("aus") }
+        state.withLock { $0 = .safe }
+        return true
+    }
+
+    func openStream(samplesPerBlock: Int) {}
+    func closeStream() {}
+
+    func write(_ block: UnsafeRawBufferPointer) {
+        guard state.withLock({ $0.attenuation > TransmitterState.darkest }) else { return }
+        let interrupt = onAir.withLock { action in
+            defer { action = nil }
+            return action
+        }
+        interrupt?()
+    }
+
+    func startOscillator(frequency: Int) {
+        steps.withLock { $0.append("an") }
+        state.withLock { $0.isOscillatorOn = true }
+    }
+
+    func setAttenuation(_ decibels: Double) {
+        steps.withLock { $0.append("\(decibels)") }
+        state.withLock { $0.attenuation = decibels }
+    }
+
+    func readState() -> TransmitterState { state.withLock { $0 } }
+}
+
 @Suite(.serialized) struct PlutoReception {
 
     @Test func describesItself() throws {
@@ -235,6 +275,22 @@ private final class Bench: Sendable {
         #expect(bench.pluto.switches.last == "altvoltage1 powerdown=1")
     }
 
+    /// Nach NOT-AUS darf kein schon begonnener Schritt den Sender wieder aufdrehen.
+    @Test func nothingFollowsEmergencyStop() async throws {
+        let port = InterruptingPort()
+        let transmitter = Transmitter(port: port, handlers: .init())
+        port.onAir.withLock {
+            $0 = {
+                transmitter.setPower(-30)
+                transmitter.emergencyStop()
+            }
+        }
+        #expect(try transmitter.key(TransmitRequest(frequency: 145_500_000, modulation: fm, power: -40, timeLimit: 10,
+                                                    isCalibrated: true)))
+        #expect(await eventually { !transmitter.isBusy })
+        #expect(port.steps.withLock { $0 } == ["aus", "an", "-40.0", "aus", "aus"])
+    }
+
     /// Zu jedem Zeitpunkt des Einschaltens losgelassen oder abgebrochen: am Ende dunkel.
     @Test func anyTimingEndsDark() async throws {
         let bench = try Bench()
@@ -277,6 +333,8 @@ private final class Bench: Sendable {
         bench.transmitter.unkey()
         #expect(await bench.isOver())
         #expect(count > 1 || bench.pluto.faults.dropOn == nil, "Der Fehler ist nie eingetreten.")
+        // Ein einzelner Abriss wird sofort überbrückt, nicht erst eine halbe Sekunde später.
+        #expect(count > 1 || !bench.reports.transmission.withLock { $0.contains { $0.phase == .stuck } })
     }
 
     /// Das Gerät ist ganz weg und kommt sendend zurück.
