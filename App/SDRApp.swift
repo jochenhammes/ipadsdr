@@ -10,8 +10,10 @@ struct SDRApp: App {
     init() {
         // UI-Tests beginnen immer mit den Vorgaben und lassen keine Spuren.
         let isTest = ProcessInfo.processInfo.arguments.contains("-frische-einstellungen")
-        _model = State(initialValue: ReceiverModel(store: isTest ? MemoryStore() : DefaultsStore(),
-                                                   output: SpeakerOutput()))
+        let model = ReceiverModel(store: isTest ? MemoryStore() : DefaultsStore(), output: SpeakerOutput())
+        // Die Simulatoren der CI zeichnen ohne GPU und kommen sonst nicht nach.
+        if isTest { model.display.framesPerSecond = 10 }
+        _model = State(initialValue: model)
     }
 
     var body: some Scene {

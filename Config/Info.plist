@@ -4,6 +4,11 @@
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Die App verbindet sich mit einem rtl_tcp-Server in deinem Netz, um dessen Empfänger zu nutzen.</string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

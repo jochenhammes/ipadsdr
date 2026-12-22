@@ -68,6 +68,9 @@ jobs:
         if: failure()
         run: |
           tail -150 test.log || true
+          xcrun simctl spawn "$SIMULATOR" log show --last 40m --style compact --predicate \
+            'process IN {"SpringBoard", "runningboardd", "ReportCrash"} AND eventMessage CONTAINS "ipadsdr"' \
+            | grep -iE 'terminat|watchdog|exited|crash|timed|exhaust' | cut -c1-400 | tail -60 || true
           for f in ~/Library/Logs/DiagnosticReports/iPadSDR*; do
             [ -f "$f" ] && echo "== $f" && head -c 12000 "$f"
           done || true
