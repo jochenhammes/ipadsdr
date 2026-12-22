@@ -24,13 +24,9 @@ jobs:
         working-directory: SDRCore
 
   app:
-    name: App (${{ matrix.runner }})
-    # Die arm64-Macs von GitHub sind zeitweise ausgebucht.
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, macos-26-intel]
-    runs-on: ${{ matrix.runner }}
+    name: App (iPad-Simulator)
+    # Intel, weil die arm64-Macs von GitHub (macos-26) zeitweise ausgebucht sind.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +48,7 @@ jobs:
           set -o pipefail
           xcodebuild build-for-testing -project iPadSDR.xcodeproj -scheme iPadSDR \
             -destination "id=$SIMULATOR" -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 \
-            | tee build.log | grep --line-buffered -E 'error:|warning:|BUILD|CompileSwift|SwiftCompile|Metal'
+            | tee build.log | grep --line-buffered -E 'error:|warning:|BUILD'
       - name: Bauprotokoll
         if: failure()
         run: tail -80 build.log
@@ -80,6 +76,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fotos-${{ matrix.runner }}
+          name: fotos
           path: fotos
           if-no-files-found: ignore

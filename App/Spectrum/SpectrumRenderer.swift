@@ -59,7 +59,7 @@ struct SpectrumLayout: Equatable {
     private let pipeline: any MTLRenderPipelineState
     private let available = DispatchSemaphore(value: framesInFlight)
     private var rowBuffers: [any MTLBuffer] = []
-    private var levelBuffers: [any MTLBuffer?] = Array(repeating: nil, count: framesInFlight)
+    private var levelBuffers: [(any MTLBuffer)?] = Array(repeating: nil, count: framesInFlight)
     private var frame = 0
 
     private var history: (any MTLTexture)?
@@ -197,4 +197,5 @@ struct SpectrumLayout: Equatable {
         } ?? [Float](repeating: -300, count: columns)
         trace.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: min($0.count, length)) }
         return buffer
-    }}
+    }
+}

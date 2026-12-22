@@ -40,7 +40,7 @@ swift run sdrtool receive --frequency 100,3 --mode wfm --seconds 10 --wav ton.wa
 ## CI
 
 Jeder Push testet den Kern unter Linux, baut die App in Xcode 26 und bedient sie im
-iPad-Simulator. Die Bildschirmfotos hängen als `fotos-…` am Lauf.
+iPad-Simulator. Die Bildschirmfotos hängen als `fotos` am Lauf.
 
 ## Auf dem iPad
 

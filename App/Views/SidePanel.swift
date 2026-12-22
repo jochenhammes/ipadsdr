@@ -213,13 +213,17 @@ private struct GainControl: View {
 
     @Environment(ReceiverModel.self) private var model
 
-    var body: some View {
-        // Ohne Verbindung sind die Stufen unbekannt; dann die des R820T zeigen.
-        let gains = model.gains.isEmpty ? RTLTCP.Tuner.r820t.gains : model.gains
-        let index: Int = switch model.device.gain {
+    /// Ohne Verbindung sind die Stufen unbekannt; dann die des R820T zeigen.
+    private var gains: [Int] { model.gains.isEmpty ? RTLTCP.Tuner.r820t.gains : model.gains }
+
+    private var index: Int {
+        switch model.device.gain {
         case .automatic: gains.count / 2
         case .manual(let gain): gains.indices.min { abs(gains[$0] - gain) < abs(gains[$1] - gain) } ?? 0
         }
+    }
+
+    var body: some View {
         Toggle("Verstärkung automatisch", isOn: Binding { model.device.gain == .automatic } set: { automatic in
             if automatic { model.device.gain = .automatic } else { model.setGain(gains[index]) }
         })

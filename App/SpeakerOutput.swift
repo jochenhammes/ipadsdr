@@ -47,7 +47,7 @@ import SDRCore
     }
 
     func stop() {
-        observers.forEach(NotificationCenter.default.removeObserver)
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         engine.stop()
         if let source { engine.detach(source) }
