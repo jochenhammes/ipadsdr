@@ -73,10 +73,18 @@ jobs:
           set -o pipefail
           xcrun simctl boot "$SIMULATOR"
           xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
-          xcodebuild test-without-building -project iPadSDR.xcodeproj -scheme iPadSDR \
-            -destination "id=$SIMULATOR" -derivedDataPath build -resultBundlePath ergebnis.xcresult \
-            -parallel-testing-enabled NO ${{ matrix.tests }} -collect-test-diagnostics never 2>&1 \
-            | tee test.log | grep --line-buffered -E "error:|Test Case|TEST|Assert|XCT"
+          bedienen() {
+            rm -rf ergebnis.xcresult
+            xcodebuild test-without-building -project iPadSDR.xcodeproj -scheme iPadSDR \
+              -destination "id=$SIMULATOR" -derivedDataPath build -resultBundlePath ergebnis.xcresult \
+              -parallel-testing-enabled NO ${{ matrix.tests }} -collect-test-diagnostics never 2>&1 \
+              | tee test.log | grep --line-buffered -E "error:|Test Case|TEST|Assert|XCT|encountered"
+          }
+          # Ein zweiter Versuch nur, wenn der Simulator nicht bereit war und noch gar kein Test lief.
+          if ! bedienen; then
+            if grep -q "Test Case" test.log || ! grep -qE "failed to initialize for UI testing|Unable to find a device" test.log; then exit 1; fi
+            bedienen
+          fi
       - name: Bildschirmfotos ausgeben
         if: always()
         run: |
