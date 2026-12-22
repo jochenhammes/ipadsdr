@@ -7,9 +7,10 @@ struct SDRApp: App {
     @State private var model: ReceiverModel
     @Environment(\.scenePhase) private var scenePhase
 
+    /// UI-Tests beginnen immer mit den Vorgaben und lassen keine Spuren.
+    private let isTest = ProcessInfo.processInfo.arguments.contains("-frische-einstellungen")
+
     init() {
-        // UI-Tests beginnen immer mit den Vorgaben und lassen keine Spuren.
-        let isTest = ProcessInfo.processInfo.arguments.contains("-frische-einstellungen")
         let model = ReceiverModel(store: isTest ? MemoryStore() : DefaultsStore(), output: SpeakerOutput())
         // Die Simulatoren der CI zeichnen ohne GPU und kommen sonst nicht nach.
         if isTest { model.display.framesPerSecond = 10 }
@@ -21,6 +22,8 @@ struct SDRApp: App {
             ContentView()
                 .environment(model)
                 .preferredColorScheme(.dark)
+                // XCTest wartet vor jeder Bedienung auf das Ende aller Animationen.
+                .transaction { if isTest { $0.animation = nil } }
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .active { model.save() }
                 }

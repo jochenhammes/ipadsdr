@@ -24,10 +24,20 @@ jobs:
         working-directory: SDRCore
 
   app:
-    name: App (iPad-Simulator)
+    name: Simulator (${{ matrix.gruppe }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gruppe: empfang
+            tests: -only-testing:AppUITests/AppUITests/testReceivingBroadcast -only-testing:AppUITests/AppUITests/testPortrait
+          - gruppe: betriebsarten
+            tests: -only-testing:AppUITests/AppUITests/testModesAndFrequencyEntry -only-testing:AppUITests/AppUITests/testErrorIsExplained
+          - gruppe: neustart
+            tests: -only-testing:AppUITests/AppUITests/testRestarting
     # Intel, weil die arm64-Macs von GitHub (macos-26) zeitweise ausgebucht sind.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Umgebung
@@ -55,25 +65,15 @@ jobs:
         if: failure()
         run: tail -80 build.log
       - name: Oberfläche testen
-        timeout-minutes: 35
+        timeout-minutes: 25
         run: |
           set -o pipefail
           xcrun simctl boot "$SIMULATOR"
           xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
           xcodebuild test-without-building -project iPadSDR.xcodeproj -scheme iPadSDR \
             -destination "id=$SIMULATOR" -derivedDataPath build -resultBundlePath ergebnis.xcresult \
-            -parallel-testing-enabled NO -collect-test-diagnostics never 2>&1 \
+            -parallel-testing-enabled NO ${{ matrix.tests }} -collect-test-diagnostics never 2>&1 \
             | tee test.log | grep --line-buffered -E "error:|Test Case|TEST|Assert|XCT"
-      - name: Absturzberichte
-        if: failure()
-        run: |
-          tail -150 test.log || true
-          xcrun simctl spawn "$SIMULATOR" log show --last 40m --style compact --predicate \
-            'process IN {"SpringBoard", "runningboardd", "ReportCrash"} AND eventMessage CONTAINS "ipadsdr"' \
-            | grep -iE 'terminat|watchdog|exited|crash|timed|exhaust' | cut -c1-400 | tail -60 || true
-          for f in ~/Library/Logs/DiagnosticReports/iPadSDR*; do
-            [ -f "$f" ] && echo "== $f" && head -c 12000 "$f"
-          done || true
       - name: Bildschirmfotos ausgeben
         if: always()
         run: |
@@ -85,14 +85,25 @@ jobs:
                   os.rename(a["exportedFileName"], a["suggestedHumanReadableName"].split("_")[0] + os.path.splitext(a["exportedFileName"])[1])
           PY
           # Querformat liegt gedreht vor.
-          for f in 0[1-7]-*.png; do sips -r 270 "$f" > /dev/null; done
+          for f in 0[1-7]-*.png; do [ ! -f "$f" ] || sips -r 270 "$f" > /dev/null; done
           ls -la
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fotos
+          name: fotos-${{ matrix.gruppe }}
           path: fotos
           if-no-files-found: ignore
+      - name: Absturzberichte
+        if: failure()
+        timeout-minutes: 6
+        run: |
+          tail -150 test.log || true
+          for f in ~/Library/Logs/DiagnosticReports/iPadSDR*; do
+            [ -f "$f" ] && echo "== $f" && head -c 12000 "$f"
+          done || true
+          xcrun simctl spawn "$SIMULATOR" log show --last 15m --style compact --predicate \
+            'process IN {"SpringBoard", "runningboardd", "ReportCrash"} AND eventMessage CONTAINS "ipadsdr"' \
+            | grep -iE 'terminat|watchdog|exited|crash|timed|exhaust' | cut -c1-400 | tail -60 || true
 
   device:
     name: App (iPad, arm64)
