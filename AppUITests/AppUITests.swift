@@ -137,12 +137,10 @@ import XCTest
 
     /// Senden mit dem Übungssender: einschalten, Taste, NOT-AUS, Hintergrund.
     func testTransmitting() {
-        let app = launch(["-abschnitt-senden", "1", "-abschnitt-quelle", "0", "-abschnitt-radio", "0",
-                          "-abschnitt-lesezeichen", "0"])
+        // Startargumente überstimmen das Auf- und Zuklappen, die Abschnitte bleiben also so.
+        let app = launch(["-abschnitt-senden", "1", "-abschnitt-quelle", "0", "-abschnitt-lesezeichen", "0"])
         start(app)
-        app.buttons["abschnitt-radio"].tap()
         app.buttons["modus-nfm"].tap()
-        app.buttons["abschnitt-radio"].tap()
         enter("145,5", app)
 
         // Ohne Rufzeichen und Zulassung geht nichts.
