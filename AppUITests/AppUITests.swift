@@ -1,0 +1,124 @@
+import XCTest
+
+/// Bedient die App im Simulator wie ein Mensch, mit der eingebauten
+/// Signalsimulation. Die Bildschirmfotos landen im Testergebnis.
+@MainActor final class AppUITests: XCTestCase {
+
+    private func launch() -> XCUIApplication {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        // Die Startargumente überdecken auch gemerkte Zustände der Oberfläche.
+        app.launchArguments = ["-frische-einstellungen", "-seitenleiste", "1", "-abschnitt-quelle", "1",
+                               "-abschnitt-radio", "1", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
+        app.launch()
+        return app
+    }
+
+    private func photo(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func start(_ app: XCUIApplication) {
+        app.buttons["empfang-starten"].tap()
+        XCTAssertTrue(app.buttons["empfang-starten"].waitForNonExistence(timeout: 10))
+    }
+
+    /// Wartet, bis der Signalabstand mindestens `minimum` dB erreicht.
+    private func waitForSignal(_ app: XCUIApplication, atLeast minimum: Int, timeout: Double = 15) {
+        let meter = app.descendants(matching: .any)["signal"]
+        let end = Date().addingTimeInterval(timeout)
+        var last = ""
+        while Date() < end {
+            last = meter.value as? String ?? ""
+            if let value = Int(last.prefix { $0.isNumber }), value >= minimum { return }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        XCTFail("Signal blieb bei „\(last)“")
+    }
+
+    private func frequency(_ app: XCUIApplication) -> String? {
+        app.descendants(matching: .any)["frequenz"].value as? String
+    }
+
+    private func enter(_ text: String, _ app: XCUIApplication) {
+        app.buttons["frequenz-eingeben"].tap()
+        let field = app.textFields["frequenz-feld"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(text)
+        app.buttons["abstimmen"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    }
+
+    func testReceivingBroadcast() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["empfang-starten"].waitForExistence(timeout: 20))
+        photo("01-start")
+        start(app)
+        waitForSignal(app, atLeast: 25)
+        app.buttons["pegel-auto"].tap()
+        Thread.sleep(forTimeInterval: 6)
+        photo("02-ukw")
+        XCTAssertEqual(frequency(app), "100,3 MHz")
+
+        // Tippen im Spektrum stimmt ab, Kneifen vergrößert.
+        let spectrum = app.descendants(matching: .any)["spektrum"]
+        spectrum.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7)).tap()
+        XCTAssertNotEqual(frequency(app), "100,3 MHz")
+        spectrum.pinch(withScale: 3, velocity: 2)
+        Thread.sleep(forTimeInterval: 2)
+        photo("03-vergroessert")
+
+        // Waagerecht ziehen verschiebt den Ausschnitt, bis der Tuner folgt.
+        let from = spectrum.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.8))
+        from.press(forDuration: 0.05, thenDragTo: spectrum.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)))
+        Thread.sleep(forTimeInterval: 2)
+        photo("04-verschoben")
+
+        app.buttons["start-stopp"].tap()
+        XCTAssertTrue(app.buttons["empfang-starten"].waitForExistence(timeout: 5))
+    }
+
+    func testModesAndFrequencyEntry() {
+        let app = launch()
+        start(app)
+        app.buttons["modus-nfm"].tap()
+        enter("145,75", app)
+        XCTAssertEqual(frequency(app), "145,75 MHz")
+        waitForSignal(app, atLeast: 25)
+        app.buttons["pegel-auto"].tap()
+        Thread.sleep(forTimeInterval: 5)
+        photo("05-nfm")
+
+        app.buttons["modus-usb"].tap()
+        enter("14200k", app)
+        XCTAssertEqual(frequency(app), "14,2 MHz")
+        waitForSignal(app, atLeast: 15)
+        photo("06-usb")
+    }
+
+    func testErrorIsExplained() {
+        let app = launch()
+        app.segmentedControls["quelle-art"].buttons["rtl_tcp"].tap()
+        app.buttons["start-stopp"].tap()
+        let message = app.staticTexts["fehlermeldung"]
+        XCTAssertTrue(message.waitForExistence(timeout: 15))
+        XCTAssertTrue(message.label.contains("127.0.0.1:1234"))
+        photo("07-fehler")
+    }
+
+    func testPortrait() {
+        let app = launch()
+        start(app)
+        XCUIDevice.shared.orientation = .portrait
+        waitForSignal(app, atLeast: 25)
+        app.buttons["pegel-auto"].tap()
+        Thread.sleep(forTimeInterval: 4)
+        photo("08-hochformat")
+        XCUIDevice.shared.orientation = .landscapeLeft
+    }
+}

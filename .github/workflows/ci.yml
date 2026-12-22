@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Kern (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+        working-directory: SDRCore
+
+  app:
+    name: App (iPad-Simulator)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Umgebung
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | grep -i ipad
+      - name: iPad auswählen
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          pads = [d for r, ds in sorted(json.load(sys.stdin)["devices"].items()) if "iOS" in r
+                  for d in ds if "iPad Pro" in d["name"] and "13" in d["name"]]
+          print(pads[-1]["udid"])')
+          echo "SIMULATOR=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+      - name: Bauen
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project iPadSDR.xcodeproj -scheme iPadSDR \
+            -destination "id=$SIMULATOR" -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 \
+            | tee build.log | grep -E 'error:|warning:|BUILD|Testing failed' || { tail -60 build.log; exit 1; }
+      - name: Oberfläche testen
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
+          xcodebuild test-without-building -project iPadSDR.xcodeproj -scheme iPadSDR \
+            -destination "id=$SIMULATOR" -derivedDataPath build -resultBundlePath ergebnis.xcresult \
+            -parallel-testing-enabled NO 2>&1 \
+            | grep -E "error:|Test Case|TEST|Assert|XCT"
+      - name: Bildschirmfotos ausgeben
+        if: always()
+        run: |
+          xcrun xcresulttool export attachments --path ergebnis.xcresult --output-path fotos
+          cd fotos && python3 - <<'PY'
+          import json, os
+          for test in json.load(open("manifest.json")):
+              for a in test["attachments"]:
+                  os.rename(a["exportedFileName"], a["suggestedHumanReadableName"].split("_")[0] + os.path.splitext(a["exportedFileName"])[1])
+          PY
+          ls -la
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fotos
+          path: fotos
+          if-no-files-found: ignore

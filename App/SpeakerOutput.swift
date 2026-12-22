@@ -1,0 +1,75 @@
+import AVFoundation
+import SDRCore
+
+/// Spielt den Audiopuffer des Empfängers über die aktuelle Tonausgabe.
+@MainActor final class SpeakerOutput: AudioOutput {
+
+    private let engine = AVAudioEngine()
+    private var source: AVAudioSourceNode?
+    private var observers: [any NSObjectProtocol] = []
+
+    var volume = 1.0 {
+        didSet { engine.mainMixerNode.outputVolume = Float(volume) }
+    }
+
+    func start(_ ring: AudioRing) throws {
+        stop()
+        let session = AVAudioSession.sharedInstance()
+        // Mischbar: Sonst unterbräche diese App die stille Wiedergabe, mit
+        // der RTLBridge seinen Server im Hintergrund am Leben hält.
+        try session.setCategory(.playback, options: [.mixWithOthers])
+        try session.setActive(true)
+
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        let node = AVAudioSourceNode(format: format, renderBlock: SpeakerOutput.render(ring))
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        engine.mainMixerNode.outputVolume = Float(volume)
+        source = node
+        engine.prepare()
+        try engine.start()
+
+        // Die Engine hält an, wenn Kopfhörer oder AirPlay übernehmen und nach
+        // Unterbrechungen wie einem Anruf.
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                               queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resume() }
+            },
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
+                               queue: .main) { [weak self] note in
+                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                guard type == AVAudioSession.InterruptionType.ended.rawValue else { return }
+                MainActor.assumeIsolated { self?.resume() }
+            },
+        ]
+    }
+
+    func stop() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        engine.stop()
+        if let source { engine.detach(source) }
+        source = nil
+    }
+
+    private func resume() {
+        guard source != nil, !engine.isRunning else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        try? engine.start()
+    }
+
+    /// Läuft auf dem Audio-Thread, daher ausdrücklich ohne Bindung an den
+    /// Main Actor und ohne Speicheranforderungen.
+    private nonisolated static func render(_ ring: AudioRing) -> AVAudioSourceNodeRenderBlock {
+        { _, _, count, list in
+            let buffers = UnsafeMutableAudioBufferListPointer(list)
+            if buffers.count == 2, let left = buffers[0].mData, let right = buffers[1].mData {
+                ring.read(left: left.assumingMemoryBound(to: Float.self),
+                          right: right.assumingMemoryBound(to: Float.self), count: Int(count))
+            }
+            return noErr
+        }
+    }
+}

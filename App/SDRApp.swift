@@ -1,0 +1,50 @@
+import SDRCore
+import SwiftUI
+
+@main
+struct SDRApp: App {
+
+    @State private var model: ReceiverModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        // UI-Tests beginnen immer mit den Vorgaben und lassen keine Spuren.
+        let isTest = ProcessInfo.processInfo.arguments.contains("-frische-einstellungen")
+        _model = State(initialValue: ReceiverModel(store: isTest ? MemoryStore() : DefaultsStore(),
+                                                   output: SpeakerOutput()))
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environment(model)
+                .preferredColorScheme(.dark)
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active { model.save() }
+                }
+                .onChange(of: model.isActive, initial: true) { _, active in
+                    UIApplication.shared.isIdleTimerDisabled = active
+                }
+        }
+        .commands {
+            CommandMenu("Empfänger") {
+                Button(model.isActive ? "Stopp" : "Start") { model.toggle() }
+                    .keyboardShortcut("r")
+                Button(model.isMuted ? "Ton an" : "Ton aus") { model.isMuted.toggle() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                Divider()
+                Button("Frequenz höher") { model.stepFrequency(by: 1) }
+                    .keyboardShortcut(.rightArrow)
+                Button("Frequenz tiefer") { model.stepFrequency(by: -1) }
+                    .keyboardShortcut(.leftArrow)
+                Divider()
+                Button("Vergrößern") { model.zoomLevel += 0.1 }
+                    .keyboardShortcut("+")
+                Button("Verkleinern") { model.zoomLevel -= 0.1 }
+                    .keyboardShortcut("-")
+                Button("Pegelbereich anpassen") { model.fitLevels() }
+                    .keyboardShortcut("0")
+            }
+        }
+    }
+}
