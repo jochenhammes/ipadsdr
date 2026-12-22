@@ -19,7 +19,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: swift test
+      # Nacheinander: Die Echtzeit-Tests vertragen keine Last daneben.
+      - run: swift test --no-parallel
         working-directory: SDRCore
 
   app:
