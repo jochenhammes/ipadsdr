@@ -56,9 +56,32 @@ public struct SignalGenerator: Sendable {
         }
     }
 
-    /// Füllt `bytes` mit I/Q-Paaren.
+    /// Füllt `bytes` mit I/Q-Paaren, wie sie der RTL2832U liefert.
     public mutating func fill(_ bytes: inout [UInt8], center: Double, rate: Double) {
         let count = bytes.count / 2
+        mix(count, center: center, rate: rate)
+        bytes.withUnsafeMutableBufferPointer { out in
+            for n in 0..<count {
+                out[2 * n] = UInt8(min(max(re[n] * 127.5 + 128, 0), 255))
+                out[2 * n + 1] = UInt8(min(max(im[n] * 127.5 + 128, 0), 255))
+            }
+        }
+    }
+
+    /// Füllt `samples` mit I/Q-Paaren zu 12 Bit, wie sie der Pluto liefert.
+    public mutating func fill(_ samples: inout [Int16], center: Double, rate: Double) {
+        let count = samples.count / 2
+        mix(count, center: center, rate: rate)
+        samples.withUnsafeMutableBufferPointer { out in
+            for n in 0..<count {
+                out[2 * n] = Int16(min(max(re[n] * 2_048, -2_048), 2_047))
+                out[2 * n + 1] = Int16(min(max(im[n] * 2_048, -2_048), 2_047))
+            }
+        }
+    }
+
+    /// Alle Sender samt Rauschen nach `re` und `im`.
+    private mutating func mix(_ count: Int, center: Double, rate: Double) {
         re.resize(to: count)
         im.resize(to: count)
         for n in 0..<count {
@@ -70,19 +93,14 @@ public struct SignalGenerator: Sendable {
         }
         time += Double(count) / rate
 
-        var a = Int(UInt16.random(in: 0...UInt16.max, using: &random))
-        var b = Int(UInt16.random(in: 0...UInt16.max, using: &random))
-        bytes.withUnsafeMutableBufferPointer { out in
-            for n in 0..<count {
-                if n % 4096 == 0 {
-                    a = Int(UInt16.random(in: 0...UInt16.max, using: &random))
-                    b = Int(UInt16.random(in: 0...UInt16.max, using: &random))
-                }
-                let i = re[n] + noise * noiseTable[(a &+ n) & 0xFFFF]
-                let q = im[n] + noise * noiseTable[(b &+ n) & 0xFFFF]
-                out[2 * n] = UInt8(min(max(i * 127.5 + 128, 0), 255))
-                out[2 * n + 1] = UInt8(min(max(q * 127.5 + 128, 0), 255))
+        var a = 0, b = 0
+        for n in 0..<count {
+            if n % 4096 == 0 {
+                a = Int(UInt16.random(in: 0...UInt16.max, using: &random))
+                b = Int(UInt16.random(in: 0...UInt16.max, using: &random))
             }
+            re[n] += noise * noiseTable[(a &+ n) & 0xFFFF]
+            im[n] += noise * noiseTable[(b &+ n) & 0xFFFF]
         }
     }
 

@@ -64,6 +64,14 @@ public final class Socket: @unchecked Sendable {
         throw .unreachable("\(host):\(port)")
     }
 
+    /// Danach gilt `write` als gescheitert, wenn die Gegenstelle nichts mehr abnimmt.
+    public func setWriteTimeout(_ seconds: Double) {
+        var time = timeval()
+        time.tv_sec = .init(seconds)
+        time.tv_usec = .init((seconds - seconds.rounded(.down)) * 1e6)
+        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &time, socklen_t(MemoryLayout<timeval>.size))
+    }
+
     public enum ReadResult { case data(Int), timeout, closed }
 
     /// Liest, was gerade da ist, höchstens `buffer.count` Byte.

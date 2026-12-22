@@ -11,7 +11,8 @@ struct SDRApp: App {
     private let isTest = ProcessInfo.processInfo.arguments.contains("-frische-einstellungen")
 
     init() {
-        let model = ReceiverModel(store: isTest ? MemoryStore() : DefaultsStore(), output: SpeakerOutput())
+        let model = ReceiverModel(store: isTest ? MemoryStore() : DefaultsStore(), output: SpeakerOutput(),
+                                  input: isTest ? ToneInput() : MicrophoneInput())
         // Die Simulatoren der CI zeichnen ohne GPU und kommen sonst nicht nach.
         if isTest { model.display.framesPerSecond = 10 }
         _model = State(initialValue: model)
@@ -25,7 +26,9 @@ struct SDRApp: App {
                 // XCTest wartet vor jeder Bedienung auf das Ende aller Animationen.
                 .transaction { if isTest { $0.animation = nil } }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase != .active { model.save() }
+                    guard phase != .active else { return }
+                    model.save()
+                    stopTransmitting(completely: phase == .background)
                 }
                 .onChange(of: model.isActive, initial: true) { _, active in
                     UIApplication.shared.isIdleTimerDisabled = active
@@ -35,6 +38,8 @@ struct SDRApp: App {
             CommandMenu("Empfänger") {
                 Button(model.isActive ? "Stopp" : "Start") { model.toggle() }
                     .keyboardShortcut("r")
+                Button("Sendung abbrechen") { model.transmit.emergencyStop() }
+                    .keyboardShortcut(".", modifiers: .command)
                 Button(model.isMuted ? "Ton an" : "Ton aus") { model.isMuted.toggle() }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
                 Divider()
@@ -51,5 +56,35 @@ struct SDRApp: App {
                     .keyboardShortcut("0")
             }
         }
+    }
+
+    /// Gesendet wird nur, solange die App vorn ist. `.inactive` kommt auch beim
+    /// Kontrollzentrum und bei der Frage nach dem Mikrofon; dann bleibt die
+    /// Sendebereitschaft bestehen.
+    private func stopTransmitting(completely: Bool) {
+        let transmit = model.transmit
+        if transmit.isBusy {
+            // iPadOS soll die App nicht einfrieren, bevor der Sender aus ist.
+            let task = BackgroundTask("Sender aus")
+            Task {
+                while transmit.isBusy { try? await Task.sleep(for: .milliseconds(50)) }
+                task.end()
+            }
+        }
+        if completely { transmit.disarm() } else { transmit.emergencyStop() }
+    }
+}
+
+/// Bittet iPadOS, die App im Hintergrund noch zu Ende arbeiten zu lassen.
+@MainActor private final class BackgroundTask {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in self?.end() }
+    }
+
+    func end() {
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

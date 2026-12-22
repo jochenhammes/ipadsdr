@@ -11,8 +11,9 @@ final class SampleQueue: @unchecked Sendable {
     private var dropped = 0
     private var closed = false
 
-    init(capacity: Int) {
-        storage = .allocate(byteCount: capacity & ~1, alignment: 16)
+    /// `pair`: Byte je I/Q-Paar. Beim Verwerfen dürfen keine halben entstehen.
+    init(capacity: Int, pair: Int = 2) {
+        storage = .allocate(byteCount: capacity / pair * pair, alignment: 16)
     }
 
     deinit { storage.deallocate() }

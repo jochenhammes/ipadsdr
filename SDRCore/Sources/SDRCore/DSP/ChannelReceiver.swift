@@ -131,8 +131,9 @@ final class ChannelReceiver {
             stereo = StereoDecoder(rate: channelRate)
             audioRate = channelRate / Double(factor)
         } else if mode == .nfm {
-            sumFilter = FIRDecimator(taps: FilterDesign.lowpass(passband: 3_500, stopband: 5_500, rate: channelRate),
-                                     factor: 1)
+            // Unten sperrt das Filter CTCSS und DCS.
+            sumFilter = FIRDecimator(taps: FilterDesign.bandpass(350...3_300, transition: 100, rate: channelRate,
+                                                                 attenuation: 50), factor: 1)
         }
         resampler = AudioResampler(inputRate: audioRate, outputRate: ChannelReceiver.audioRate,
                                    channels: wide ? 2 : 1)
@@ -273,10 +274,12 @@ final class ChannelReceiver {
         // Üblich sind 2,5 kHz Hub bei 12,5 kHz und 5 kHz bei 25 kHz Kanalbreite.
         discriminate(deviation: max(settings.bandwidth * 0.2, 1_000))
         sumFilter?.process(baseband, into: &audio[0])
+        // Funkgeräte heben die Höhen um 6 dB je Oktave an; hier zurück, bei
+        // 1 kHz unverändert.
+        let alpha = Float(1 - exp(-1 / (channelRate * 750e-6)))
         for n in audio[0].indices {
-            blocker.ly = audio[0][n] - blocker.lx + 0.998 * blocker.ly
-            blocker.lx = audio[0][n]
-            audio[0][n] = min(max(blocker.ly, -1), 1) * 0.7
+            emphasis.l += alpha * (audio[0][n] - emphasis.l)
+            audio[0][n] = min(max(emphasis.l * 4.8, -1), 1) * 0.7
         }
         status.isStereo = false
     }

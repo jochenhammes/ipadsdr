@@ -35,6 +35,7 @@ struct ContentView: View {
                 }
             }
             .animation(.snappy(duration: 0.2), value: showsPanel)
+            .overlay { if model.transmit.status.phase == .stuck { StuckWarning() } }
         }
         .background(Theme.panel.ignoresSafeArea())
     }
@@ -58,6 +59,11 @@ struct SpectrumArea: View {
             SpectrumOverlay(tuning: model.tuning, display: model.display)
             SpectrumTouchView(model: model)
             message
+            if model.transmit.isArmed {
+                TransmitBar(transmit: model.transmit)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(12)
+            }
         }
         .clipped()
     }

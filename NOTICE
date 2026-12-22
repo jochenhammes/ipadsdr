@@ -1,0 +1,7 @@
+iPadSDR
+Copyright 2026 Jochen Hammes
+
+Die Sendekette (Sprachaufbereitung, CTCSS/DCS, Bandgrenzen, Abschaltlogik) folgt in
+Verfahren und Zahlenwerten dem Projekt pluto-tx (https://github.com/jochenhammes/pluto-tx).
+Dessen Urheber Jochen Hammes hat die hier verwendeten Teile für dieses Projekt unter der
+Apache License 2.0 freigegeben. pluto-tx selbst steht weiter unter der GPLv3.

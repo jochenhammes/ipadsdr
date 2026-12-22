@@ -4,13 +4,13 @@ import XCTest
 /// Signalsimulation. Die Bildschirmfotos landen im Testergebnis.
 @MainActor final class AppUITests: XCTestCase {
 
-    private func launch() -> XCUIApplication {
+    private func launch(_ more: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = XCUIApplication()
         // Die Startargumente überdecken auch gemerkte Zustände der Oberfläche.
         app.launchArguments = ["-frische-einstellungen", "-seitenleiste", "1", "-abschnitt-quelle", "1",
-                               "-abschnitt-radio", "1", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
+                               "-abschnitt-radio", "1", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"] + more
         app.launch()
         return app
     }
@@ -130,6 +130,77 @@ import XCTest
         XCUIDevice.shared.orientation = .landscapeLeft
     }
 
+    /// Schaltet um; ein Tippen auf die Mitte träfe nur die Beschriftung.
+    private func flip(_ name: String, _ app: XCUIApplication) {
+        app.switches[name].coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+    }
+
+    /// Senden mit dem Übungssender: einschalten, Taste, NOT-AUS, Hintergrund.
+    func testTransmitting() {
+        let app = launch(["-abschnitt-senden", "1", "-abschnitt-quelle", "0", "-abschnitt-radio", "0",
+                          "-abschnitt-lesezeichen", "0"])
+        start(app)
+        app.buttons["abschnitt-radio"].tap()
+        app.buttons["modus-nfm"].tap()
+        app.buttons["abschnitt-radio"].tap()
+        enter("145,5", app)
+
+        // Ohne Rufzeichen und Zulassung geht nichts.
+        flip("sendebereit", app)
+        XCTAssertFalse(app.buttons["sendetaste"].waitForExistence(timeout: 2))
+        let callsign = app.textFields["rufzeichen"]
+        callsign.tap()
+        callsign.typeText("DL0ABC\n")
+        flip("zulassung", app)
+        flip("sendebereit", app)
+        let key = app.buttons["sendetaste"], status = app.staticTexts["sendestatus"]
+        XCTAssertTrue(key.waitForExistence(timeout: 10))
+        XCTAssertEqual(status.label, "Bereit")
+        photo("10-sendebereit")
+
+        // Halten sendet, Loslassen beendet.
+        key.press(forDuration: 3)
+        wait(status, "Bereit")
+
+        // Einrastend, damit sich dabei etwas prüfen lässt.
+        app.swipeUpInPanel()
+        flip("sendetaste-rastet", app)
+        app.buttons["sendetaste"].tap()
+        wait(status, "SENDET")
+        Thread.sleep(forTimeInterval: 4)
+        photo("11-sendet")
+        app.buttons["not-aus"].tap()
+        wait(status, "Bereit")
+
+        // Im Hintergrund wird nicht gesendet, und danach ist die Bereitschaft weg.
+        app.buttons["sendetaste"].tap()
+        wait(status, "SENDET")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(app.buttons["sendetaste"].waitForNonExistence(timeout: 10))
+        photo("12-nach-hintergrund")
+    }
+
+    private func wait(_ element: XCUIElement, _ label: String) {
+        let done = expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
+        wait(for: [done], timeout: 10)
+    }
+
+    func testPlutoIsExplained() {
+        let app = launch()
+        app.segmentedControls["quelle-art"].buttons["Pluto"].tap()
+        XCTAssertEqual(frequency(app), "433,5 MHz")
+        app.textFields["adresse"].tap()
+        // Eine Adresse, an der sicher niemand antwortet
+        app.textFields["adresse"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 15) + "127.0.0.1\n")
+        app.buttons["start-stopp"].tap()
+        let message = app.staticTexts["fehlermeldung"]
+        XCTAssertTrue(message.waitForExistence(timeout: 15))
+        XCTAssertTrue(message.label.contains("NCM"))
+        photo("13-pluto")
+    }
+
     /// Seltene Abstürze beim Starten und Anhalten fallen erst bei Wiederholung auf.
     func testRestarting() {
         for _ in 0..<4 {
@@ -141,5 +212,13 @@ import XCTest
             }
             XCTAssertEqual(app.state, .runningForeground)
         }
+    }
+}
+
+private extension XCUIApplication {
+    /// Rollt die Seitenleiste ein Stück weiter.
+    func swipeUpInPanel() {
+        let from = coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.8))
+        from.press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.35)))
     }
 }

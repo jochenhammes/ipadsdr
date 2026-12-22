@@ -33,6 +33,8 @@ jobs:
             tests: -only-testing:AppUITests/AppUITests/testReceivingBroadcast -only-testing:AppUITests/AppUITests/testPortrait
           - gruppe: betriebsarten
             tests: -only-testing:AppUITests/AppUITests/testModesAndFrequencyEntry -only-testing:AppUITests/AppUITests/testErrorIsExplained
+          - gruppe: senden
+            tests: -only-testing:AppUITests/AppUITests/testTransmitting -only-testing:AppUITests/AppUITests/testPlutoIsExplained
           - gruppe: neustart
             tests: -only-testing:AppUITests/AppUITests/testRestarting
     # Intel, weil die arm64-Macs von GitHub (macos-26) zeitweise ausgebucht sind.
@@ -85,7 +87,7 @@ jobs:
                   os.rename(a["exportedFileName"], a["suggestedHumanReadableName"].split("_")[0] + os.path.splitext(a["exportedFileName"])[1])
           PY
           # Querformat liegt gedreht vor.
-          for f in 0[1-7]-*.png; do [ ! -f "$f" ] || sips -r 270 "$f" > /dev/null; done
+          for f in 0[1-7]-*.png 1*.png; do [ ! -f "$f" ] || sips -r 270 "$f" > /dev/null; done
           ls -la
       - uses: actions/upload-artifact@v4
         if: always()

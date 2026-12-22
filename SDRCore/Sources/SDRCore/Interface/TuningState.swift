@@ -27,6 +27,7 @@ public struct FrequencyWindow: Equatable, Codable, Sendable {
 /// verstellen; erst wenn er hinausliefe, wird neu abgestimmt.
 public struct TuningState: Equatable, Codable, Sendable {
 
+    /// Reicht für jeden RTL-SDR, mit Direct Sampling ab 0.
     public static let frequencyLimits = 0...2_200_000_000
     private static let minimumSpan = 4_000.0
     /// Zum Rand hin fällt das Filter des RTL2832U ab.
@@ -38,6 +39,10 @@ public struct TuningState: Equatable, Codable, Sendable {
     public private(set) var view: FrequencyWindow
     public private(set) var mode: DemodulationMode
     public private(set) var bandwidth: Double
+    /// Abstimmbereich des Geräts. Wird nicht gespeichert; das nächste kann ein anderes sein.
+    public private(set) var limits = TuningState.frequencyLimits
+
+    private enum CodingKeys: CodingKey { case frequency, center, sampleRate, view, mode, bandwidth }
 
     public init(frequency: Int = 100_300_000, sampleRate: Int = 2_048_000, mode: DemodulationMode = .wfm) {
         self.frequency = frequency
@@ -62,7 +67,6 @@ public struct TuningState: Equatable, Codable, Sendable {
     // MARK: - Abstimmen
 
     public mutating func tune(to new: Int) {
-        let limits = TuningState.frequencyLimits
         let target = min(max(new, limits.lowerBound), limits.upperBound)
         let direction = target >= frequency ? 1 : -1
         frequency = target
@@ -101,8 +105,16 @@ public struct TuningState: Equatable, Codable, Sendable {
         // Bei kleiner Abtastrate passt ein breiter Kanal nur nahe der Mitte.
         let room = direction > 0 ? half + band.lowerBound : half - band.upperBound
         let shift = min(sampleRate / 8, max(Int(room), 0)) * direction
-        center = max(frequency + shift, 0)
+        center = min(max(frequency + shift, limits.lowerBound), limits.upperBound)
         clampView()
+    }
+
+    /// Übernimmt den Abstimmbereich eines Geräts und rückt notfalls hinein.
+    public mutating func setLimits(_ new: ClosedRange<Int>) {
+        guard new != limits else { return }
+        limits = new
+        if !new.contains(frequency) { tune(to: frequency) }
+        if !new.contains(center) { retune(towards: center < new.lowerBound ? 1 : -1) }
     }
 
     // MARK: - Kanal
@@ -147,7 +159,6 @@ public struct TuningState: Equatable, Codable, Sendable {
         let lower = received.low + half, upper = received.high - half
         let excess = view.center < lower ? view.center - lower : view.center > upper ? view.center - upper : 0
         if excess != 0 {
-            let limits = TuningState.frequencyLimits
             center = min(max(center + Int(excess.rounded()), limits.lowerBound), limits.upperBound)
             pullChannelIn()
         }
@@ -161,7 +172,7 @@ public struct TuningState: Equatable, Codable, Sendable {
         let low = Double(center) - half - band.lowerBound
         let high = Double(center) + half - band.upperBound
         guard low <= high else { return }
-        frequency = max(Int(min(max(Double(frequency), low.rounded(.up)), high.rounded(.down))), 0)
+        frequency = max(Int(min(max(Double(frequency), low.rounded(.up)), high.rounded(.down))), limits.lowerBound)
     }
 
     /// `factor` > 1 vergrößert; `anchor` bleibt unter dem Finger stehen.

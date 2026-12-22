@@ -7,6 +7,7 @@ struct SidePanel: View {
             VStack(spacing: 10) {
                 PanelSection("Quelle", icon: "cable.connector", key: "quelle", isOpen: true) { SourceSection() }
                 PanelSection("Radio", icon: "dial.medium", key: "radio", isOpen: true) { RadioSection() }
+                PanelSection("Senden", icon: "antenna.radiowaves.left.and.right", key: "senden", isOpen: false) { TransmitSection() }
                 PanelSection("Lesezeichen", icon: "bookmark", key: "lesezeichen", isOpen: true) { BookmarkSection() }
                 PanelSection("Anzeige", icon: "waveform.path.ecg", key: "anzeige", isOpen: false) { DisplaySection() }
                 PanelSection("Bandplan", icon: "chart.bar.xaxis", key: "bandplan", isOpen: false) { BandSection() }
@@ -60,7 +61,7 @@ private struct PanelSection<Content: View>: View {
 }
 
 /// Beschriftung links, Bedienelement rechts.
-private struct Setting<Content: View>: View {
+struct Setting<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
@@ -80,7 +81,7 @@ private struct Setting<Content: View>: View {
     }
 }
 
-private struct LabeledSlider: View {
+struct LabeledSlider: View {
     let title: String
     let text: String
     @Binding var value: Double
@@ -108,6 +109,9 @@ private struct SourceSection: View {
     /// Erst bei Bestätigung übernehmen: Jede Änderung hält den Empfang an.
     @State private var host = ""
     @State private var port = ""
+    @State private var isCalibrating = false
+    @State private var truth = ""
+    @State private var calibrationFailed = false
 
     var body: some View {
         @Bindable var model = model
@@ -115,11 +119,12 @@ private struct SourceSection: View {
             Picker("Quelle", selection: $model.source.kind) {
                 Text("Simulation").tag(SourceKind.simulation)
                 Text("rtl_tcp").tag(SourceKind.rtlTCP)
+                Text("Pluto").tag(SourceKind.pluto)
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("quelle-art")
 
-            if model.source.kind == .rtlTCP {
+            if model.source.kind != .simulation {
                 HStack {
                     TextField("Adresse", text: $host)
                         .keyboardType(.URL)
@@ -138,7 +143,9 @@ private struct SourceSection: View {
                         .buttonStyle(.bordered)
                         .disabled(!isValid)
                 }
-                Text("127.0.0.1 erreicht RTLBridge auf diesem iPad. Dort muss der Server laufen.")
+                Text(model.source.kind == .pluto
+                    ? "Am USB-Anschluss muss der Pluto im Modus NCM laufen, sonst sieht ihn das iPad nicht."
+                    : "127.0.0.1 erreicht RTLBridge auf diesem iPad. Dort muss der Server laufen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -154,7 +161,7 @@ private struct SourceSection: View {
 
             Setting("Abtastrate") {
                 Picker("Abtastrate", selection: Binding { model.tuning.sampleRate } set: { model.setSampleRate($0) }) {
-                    ForEach(DeviceSettings.sampleRates, id: \.self) { rate in
+                    ForEach(model.source.kind.sampleRates, id: \.self) { rate in
                         Text(rate < 1_000_000 ? "\(rate / 1_000) kS/s"
                             : (Double(rate) / 1e6).formatted(.number.precision(.fractionLength(0...3))) + " MS/s").tag(rate)
                     }
@@ -162,9 +169,46 @@ private struct SourceSection: View {
             }
             GainControl()
             Setting("Korrektur") {
-                Stepper("\(model.device.correction) ppm", value: $model.device.correction, in: -200...200)
+                Stepper(model.device.correction.formatted(.number.precision(.fractionLength(0...1))) + " ppm",
+                        value: $model.device.correction, in: -200...200, step: model.source.kind.correctionStep)
                     .monospacedDigit()
             }
+            Setting(model.isCalibrated ? "Abgeglichen" : "Nicht abgeglichen") {
+                Button("Abgleichen …") {
+                    truth = ""
+                    isCalibrating = true
+                }
+                .disabled(!model.isActive)
+                .accessibilityIdentifier("abgleichen")
+            }
+            if model.source.kind.hasStickOptions { stickOptions }
+            if model.status.droppedBytes > 0 {
+                Label("Daten verworfen: \(model.status.droppedBytes / 1_024) KiB", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: model.source.kind) { load() }
+        .alert("Frequenz abgleichen", isPresented: $isCalibrating) {
+            TextField("Wahre Frequenz, z. B. 432,4", text: $truth)
+                .keyboardType(.numbersAndPunctuation)
+            Button("Abgleichen") {
+                calibrationFailed = !(FrequencyFormat.parse(truth).map { model.calibrate(truth: $0) } ?? false)
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Stimm auf einen Dauerträger ab, dessen Frequenz du genau kennst, etwa eine Bake."
+                + (model.measuredCarrier.map { " Gemessen: \(FrequencyFormat.short($0.rounded()))." } ?? ""))
+        }
+        .alert("Kein Abgleich", isPresented: $calibrationFailed) {} message: {
+            Text("Im eingestellten Kanal ist kein deutlicher Träger, oder die Frequenz passt nicht dazu.")
+        }
+    }
+
+    @ViewBuilder private var stickOptions: some View {
+        @Bindable var model = model
+        Group {
             Setting("Direct Sampling") {
                 Picker("Direct Sampling", selection: $model.device.directSampling) {
                     Text("Aus").tag(DirectSampling.off)
@@ -179,21 +223,19 @@ private struct SourceSection: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
-            if model.status.droppedBytes > 0 {
-                Label("Daten verworfen: \(model.status.droppedBytes / 1_024) KiB", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
         }
-        .onAppear(perform: load)
     }
 
     private func load() {
-        host = model.source.host
-        port = String(model.source.port)
+        (host, port) = saved
     }
 
-    private var isEdited: Bool { host != model.source.host || port != String(model.source.port) }
+    private var saved: (String, String) {
+        let source = model.source
+        return source.kind == .pluto ? (source.plutoHost, String(source.plutoPort)) : (source.host, String(source.port))
+    }
+
+    private var isEdited: Bool { (host, port) != saved }
 
     private var isValid: Bool {
         !host.trimmingCharacters(in: .whitespaces).isEmpty && Int(port).map { (1...65_535).contains($0) } ?? false
@@ -202,8 +244,12 @@ private struct SourceSection: View {
     private func apply() {
         guard isValid, isEdited, let number = Int(port) else { return }
         var new = model.source
-        new.host = host.trimmingCharacters(in: .whitespaces)
-        new.port = number
+        let address = host.trimmingCharacters(in: .whitespaces)
+        if new.kind == .pluto {
+            (new.plutoHost, new.plutoPort) = (address, number)
+        } else {
+            (new.host, new.port) = (address, number)
+        }
         model.source = new
         load()
     }
@@ -213,8 +259,11 @@ private struct GainControl: View {
 
     @Environment(ReceiverModel.self) private var model
 
-    /// Ohne Verbindung sind die Stufen unbekannt; dann die des R820T zeigen.
-    private var gains: [Int] { model.gains.isEmpty ? RTLTCP.Tuner.r820t.gains : model.gains }
+    /// Ohne Verbindung sind die Stufen unbekannt; dann die üblichen zeigen.
+    private var gains: [Int] {
+        if !model.gains.isEmpty { return model.gains }
+        return model.source.kind == .pluto ? Pluto.defaultGains : RTLTCP.Tuner.r820t.gains
+    }
 
     private var index: Int {
         switch model.device.gain {

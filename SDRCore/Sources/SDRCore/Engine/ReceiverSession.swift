@@ -66,12 +66,13 @@ public final class ReceiverSession: Sendable {
     private let source: any IQSource
     private let handlers: Handlers
     private let state: Mutex<State>
-    private let queue = SampleQueue(capacity: 3_200_000)
+    private let queue: SampleQueue
     private let control = DispatchQueue(label: "Empfängersteuerung", qos: .userInitiated)
 
     public init(source: any IQSource, settings: ReceiverSettings, handlers: Handlers) {
         self.source = source
         self.handlers = handlers
+        queue = SampleQueue(capacity: 1_600_000 * source.format.bytesPerPair, pair: source.format.bytesPerPair)
         state = Mutex(State(wanted: settings, applied: settings.device))
     }
 
@@ -92,6 +93,9 @@ public final class ReceiverSession: Sendable {
         control.async { self.applyDevice() }
         return info
     }
+
+    /// Der Sender des Geräts, nach erfolgreichem Start.
+    public var transmitPort: (any TransmitPort)? { source.transmitPort }
 
     public func update(_ settings: ReceiverSettings) {
         let deviceChanged = state.withLock { s in
@@ -120,6 +124,7 @@ public final class ReceiverSession: Sendable {
     // MARK: - Verarbeitungs-Thread
 
     private func process() {
+        let format = source.format, pair = format.bytesPerPair
         var bytes: [UInt8] = []
         var input = IQBuffer()
         var dc = DCBlocker()
@@ -135,10 +140,10 @@ public final class ReceiverSession: Sendable {
             let rate = Double(device.sampleRate)
             // 10 ms je Block, gerade Zahl von Paaren.
             let count = max(device.sampleRate / 100, 256)
-            if bytes.count != 2 * count { bytes = [UInt8](repeating: 0, count: 2 * count) }
+            if bytes.count != pair * count { bytes = [UInt8](repeating: 0, count: pair * count) }
             guard bytes.withUnsafeMutableBytes({ queue.read(into: $0) }) else { return }
 
-            input.load(bytes)
+            input.load(bytes, format: format)
             dc.process(&input, rate: rate)
 
             if spectrum?.size != settings.fftSize || spectrum?.rate != rate
@@ -215,17 +220,30 @@ struct DCBlocker {
 }
 
 extension IQBuffer {
-    /// Wandelt die Bytes des RTL2832U; 0 … 255 wird zu −1 … 1.
-    mutating func load(_ bytes: [UInt8]) {
-        let count = bytes.count / 2
+    /// Wandelt die Daten des Geräts; Vollaussteuerung wird zu ±1.
+    mutating func load(_ bytes: [UInt8], format: SampleFormat = .unsigned8) {
+        let count = bytes.count / format.bytesPerPair
         resize(to: count)
-        let scale: Float = 1 / 127.5
-        bytes.withUnsafeBufferPointer { b in
+        bytes.withUnsafeBytes { raw in
             i.withUnsafeMutableBufferPointer { x in
-                for n in 0..<count { x[n] = Float(b[2 * n]) * scale - 1 }
-            }
-            q.withUnsafeMutableBufferPointer { x in
-                for n in 0..<count { x[n] = Float(b[2 * n + 1]) * scale - 1 }
+                q.withUnsafeMutableBufferPointer { y in
+                    switch format {
+                    case .unsigned8:
+                        let scale: Float = 1 / 127.5
+                        for n in 0..<count {
+                            x[n] = Float(raw[2 * n]) * scale - 1
+                            y[n] = Float(raw[2 * n + 1]) * scale - 1
+                        }
+                    case .signed16(let fullScale):
+                        let scale = 1 / fullScale
+                        for n in 0..<count {
+                            let i = raw.loadUnaligned(fromByteOffset: 4 * n, as: Int16.self)
+                            let q = raw.loadUnaligned(fromByteOffset: 4 * n + 2, as: Int16.self)
+                            x[n] = Float(Int16(littleEndian: i)) * scale
+                            y[n] = Float(Int16(littleEndian: q)) * scale
+                        }
+                    }
+                }
             }
         }
     }

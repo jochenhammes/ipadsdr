@@ -46,6 +46,25 @@ public final class AudioRing: @unchecked Sendable {
         return max(count, 0)
     }
 
+    /// Hängt Mono-Audio an, etwa vom Mikrofon. Für Audio-Threads geeignet.
+    public func write(mono input: UnsafeBufferPointer<Float>) {
+        let w = written.load(ordering: .relaxed)
+        let room = capacity - (w - consumed.load(ordering: .acquiring))
+        let count = max(min(input.count, room), 0)
+        for n in 0..<count {
+            let k = 2 * ((w + n) % capacity)
+            samples[k] = input[n]
+            samples[k + 1] = input[n]
+        }
+        written.store(w + count, ordering: .releasing)
+    }
+
+    /// Wirft alles Gepufferte weg. Nur für den Leser.
+    func discard() {
+        consumed.store(written.load(ordering: .acquiring), ordering: .releasing)
+        filling = true
+    }
+
     /// Füllt beide Kanäle vollständig, notfalls mit Stille.
     public func read(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, count: Int) {
         let r = consumed.load(ordering: .relaxed)

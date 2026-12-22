@@ -2,17 +2,29 @@ import Foundation
 import SDRCore
 import SDRSimulation
 
-// Werkzeug für die Kommandozeile (Linux und macOS): simulierter rtl_tcp-Server
-// und ein Empfänger, der Ton und Wasserfall in Dateien schreibt.
+// Werkzeug für die Kommandozeile (Linux und macOS): simulierte Geräte, ein
+// Empfänger, der Ton und Wasserfall in Dateien schreibt, und ein Testsender.
 
 let usage = """
     sdrtool serve [--port 1234] [--lan]
         Simulierter rtl_tcp-Server; mit --lan auch für andere Geräte im Netz.
 
-    sdrtool receive [--host 127.0.0.1] [--port 1234 | --simulation]
+    sdrtool serve --pluto [--port 30431] [--lan] [--error 0]
+        Simulierter ADALM-Pluto; --error ist der Fehler seines Oszillators in ppm.
+
+    sdrtool receive [--host 127.0.0.1] [--port 1234 | --simulation | --pluto 192.168.2.1]
                     [--frequency 100,3] [--mode wfm] [--bandwidth 180000] [--rate 2048000]
                     [--gain auto | dB] [--seconds 5] [--wav ton.wav] [--png wasserfall.png]
         Empfängt und zeigt Pegel; schreibt auf Wunsch Ton und Wasserfall.
+
+    sdrtool safe --pluto 192.168.2.1
+        Schaltet den Sender eines Pluto ab und liest nach.
+
+    sdrtool transmit --pluto 192.168.2.1 [--port 30431] --frequency 433,5 --callsign RUFZEICHEN
+                     [--mode nfm|usb|lsb] [--tone 1000] [--seconds 5] [--power -40]
+                     [--correction ppm] --really-transmit
+        Sendet einen Ton. Nur mit Amateurfunkzulassung, für den ersten Versuch
+        in einen Abschlusswiderstand mit Dämpfungsglied. SSB verlangt --correction.
     """
 
 func fail(_ message: String) -> Never {
@@ -43,6 +55,17 @@ let command = arguments.isEmpty ? "" : arguments.removeFirst()
 }
 
 switch command {
+case "serve" where arguments.contains("--pluto"):
+    _ = flag("--pluto")
+    let port = number("--port", IIODClient.defaultPort), lan = flag("--lan"), error = number("--error", 0.0)
+    guard arguments.isEmpty else { fail("Unbekannt: \(arguments.joined(separator: " "))\n\n\(usage)") }
+    guard let pluto = SimulatedPluto(port: port, localOnly: !lan, oscillatorError: error) else {
+        fail("Port \(port) ist nicht frei.")
+    }
+    pluto.start()
+    print("Pluto-Simulation auf Port \(pluto.port). Ende mit Strg-C.")
+    while true { sleep(1_000) }
+
 case "serve":
     let port = number("--port", RTLTCP.defaultPort), lan = flag("--lan")
     guard arguments.isEmpty else { fail("Unbekannt: \(arguments.joined(separator: " "))\n\n\(usage)") }
@@ -56,20 +79,28 @@ case "serve":
 case "receive":
     receive()
 
+case "safe":
+    makeSafe()
+
+case "transmit":
+    transmit()
+
 default:
     print(usage)
     exit(command.isEmpty || command == "help" || command == "--help" ? 0 : 1)
 }
 
 @MainActor func receive() {
-    let host = option("--host") ?? "127.0.0.1", port = number("--port", RTLTCP.defaultPort)
+    let pluto = option("--pluto")
+    let host = pluto ?? option("--host") ?? "127.0.0.1"
+    let port = number("--port", pluto == nil ? RTLTCP.defaultPort : IIODClient.defaultPort)
     let simulated = flag("--simulation")
     let text = option("--frequency") ?? "100,3"
     guard let frequency = FrequencyFormat.parse(text) else { fail("Frequenz „\(text)“ nicht verstanden.") }
     guard let mode = DemodulationMode(rawValue: (option("--mode") ?? "wfm").lowercased()) else {
         fail("Betriebsarten: \(DemodulationMode.allCases.map(\.rawValue).joined(separator: ", "))")
     }
-    var tuning = TuningState(frequency: frequency, sampleRate: number("--rate", 2_048_000), mode: mode)
+    var tuning = TuningState(frequency: frequency, sampleRate: number("--rate", pluto == nil ? 2_048_000 : 3_072_000), mode: mode)
     tuning.setBandwidth(number("--bandwidth", mode.defaultBandwidth))
     var device = DeviceSettings(center: tuning.center, sampleRate: tuning.sampleRate)
     if let gain = option("--gain"), gain != "auto" {
@@ -79,9 +110,16 @@ default:
     let seconds = number("--seconds", 5.0), wav = option("--wav"), png = option("--png")
     guard arguments.isEmpty else { fail("Unbekannt: \(arguments.joined(separator: " "))\n\n\(usage)") }
 
+    let source: any IQSource = if simulated {
+        SimulatedSource()
+    } else if pluto != nil {
+        PlutoSource(host: host, port: port)
+    } else {
+        RTLTCPSource(host: host, port: port)
+    }
     let spectrum = SpectrumStore()
     let session = ReceiverSession(
-        source: simulated ? SimulatedSource() : RTLTCPSource(host: host, port: port),
+        source: source,
         settings: ReceiverSettings(device: device, frequency: tuning.frequency,
                                    channel: ChannelSettings(mode: tuning.mode, bandwidth: tuning.bandwidth),
                                    fftSize: 4096),
@@ -122,5 +160,87 @@ default:
         }
     } catch {
         fail("Schreiben fehlgeschlagen: \(error.localizedDescription)")
+    }
+}
+
+@MainActor func plutoAddress() -> (host: String, port: Int) {
+    guard let host = option("--pluto") else { fail("Es fehlt --pluto mit der Adresse.") }
+    return (host, number("--port", IIODClient.defaultPort))
+}
+
+@MainActor func makeSafe() {
+    let (host, port) = plutoAddress()
+    // Schon das Verbinden schaltet ab und bricht ab, wenn das nicht gelingt.
+    let source = PlutoSource(host: host, port: port)
+    do {
+        let info = try source.start(DeviceSettings(center: 433_500_000, sampleRate: 3_072_000), sink: { _ in }, ended: { _ in })
+        guard let state = try source.transmitPort?.readState(), state.isSafe else { fail("Der Sender ist NICHT aus.") }
+        print("\(info.name): Oszillator aus, Dämpfung \(state.attenuation) dB.")
+        source.stop()
+        Thread.sleep(forTimeInterval: 0.3)
+    } catch {
+        fail(error.message)
+    }
+}
+
+@MainActor func transmit() {
+    let (host, port) = plutoAddress()
+    guard let text = option("--frequency"), let frequency = FrequencyFormat.parse(text) else {
+        fail("Es fehlt --frequency, z. B. 433,5.")
+    }
+    guard let callsign = option("--callsign"), TransmitRules.isCallsign(callsign) else {
+        fail(TransmitRules.Denial.noCallsign.message)
+    }
+    let modulation: TransmitModulation
+    switch option("--mode") ?? "nfm" {
+    case "nfm": modulation = .narrowFM(deviation: 2_500, tone: .none)
+    case "usb": modulation = .upperSideband
+    case "lsb": modulation = .lowerSideband
+    default: fail("Senden geht mit nfm, usb und lsb.")
+    }
+    let tone = number("--tone", 1_000.0), seconds = min(number("--seconds", 5.0), 30)
+    let power = min(number("--power", -40.0), TransmitRules.powerLimit)
+    let correction = option("--correction").map { text -> Double in
+        guard let value = Double(text) else { fail("--correction erwartet ppm.") }
+        return value
+    }
+    guard flag("--really-transmit") else { fail("Zum Senden fehlt --really-transmit.") }
+    guard arguments.isEmpty else { fail("Unbekannt: \(arguments.joined(separator: " "))\n\n\(usage)") }
+
+    var device = DeviceSettings(center: frequency + 384_000, sampleRate: 3_072_000)
+    device.correction = correction ?? 0
+    let session = ReceiverSession(source: PlutoSource(host: host, port: port), settings: ReceiverSettings(
+        device: device, frequency: frequency, channel: ChannelSettings(mode: .nfm)), handlers: .init(failed: { fail($0.message) }))
+    do {
+        let info = try session.start()
+        guard let transmitPort = session.transmitPort else { fail("Dieses Gerät kann nicht senden.") }
+        let transmitter = Transmitter(port: transmitPort, handlers: .init(status: { status in
+            if status.phase != .onAir || Int(status.elapsed * 10) % 10 == 0 {
+                print(String(format: "%@  %.1f s  Aussteuerung %.0f %%", "\(status.phase)", status.elapsed, status.peak * 100))
+            }
+            if status.phase == .idle, case .failed(let why) = status.outcome { print(why) }
+        }))
+        print("\(info.name): \(FrequencyFormat.short(Double(frequency))), \(power) dB, \(Int(seconds)) s")
+        try transmitter.key(TransmitRequest(frequency: frequency, modulation: modulation, power: power, timeLimit: seconds,
+                                            isCalibrated: correction != nil, deviceRange: info.frequencies))
+        var n = 0
+        while transmitter.isBusy {
+            // Der Puffer nimmt nur, was hineinpasst; der Ton läuft im Takt des Senders.
+            while transmitter.microphone.fill < 4_800 {
+                let samples = (0..<480).map { Float(0.3 * sin(2 * .pi * tone * Double(n + $0) / 48_000)) }
+                samples.withUnsafeBufferPointer { transmitter.microphone.write(mono: $0) }
+                n += 480
+            }
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        print(try transmitPort.readState().isSafe ? "Sender aus, nachgelesen." : "Der Sender ist NICHT aus!")
+        session.stop()
+        Thread.sleep(forTimeInterval: 0.3)
+    } catch let error as SourceError {
+        fail(error.message)
+    } catch let error as TransmitRules.Denial {
+        fail(error.message)
+    } catch {
+        fail("\(error)")
     }
 }

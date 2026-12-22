@@ -75,6 +75,7 @@ struct FrequencyDisplay: View {
                 }
             }
             .font(.system(size: isCompact ? 28 : 36, weight: .medium, design: .monospaced))
+            .foregroundStyle(model.transmit.isBusy ? .red : .primary)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Frequenz")
             .accessibilityValue(FrequencyFormat.short(Double(frequency)))

@@ -38,13 +38,23 @@ import Observation
     public var stereo: Bool { didSet { changed(from: oldValue, to: stereo) } }
     public var volume: Double {
         didSet {
-            output?.volume = isMuted ? 0 : volume
+            updateVolume()
             changed(from: oldValue, to: volume)
         }
     }
-    public var isMuted = false { didSet { output?.volume = isMuted ? 0 : volume } }
+    public var isMuted = false { didSet { updateVolume() } }
+    /// Die Frequenzkorrektur wurde an einem bekannten Sender bestimmt.
+    public var isCalibrated: Bool {
+        get { source.kind == .simulation || hasCalibration }
+        set { hasCalibration = newValue }
+    }
+    private var hasCalibration: Bool { didSet { changed(from: oldValue, to: hasCalibration) } }
     public private(set) var bookmarks: [Bookmark] { didSet { changed(from: oldValue, to: bookmarks) } }
     private var steps: [String: Int] { didSet { changed(from: oldValue, to: steps) } }
+
+    public let transmit: TransmitModel
+    /// Profile der gerade nicht gewählten Quellen
+    @ObservationIgnored private var profiles: [String: SourceProfile]
 
     /// Für die Anzeige; wird am Modell vorbei vom Empfang gefüllt.
     @ObservationIgnored public let spectrum = SpectrumStore()
@@ -56,15 +66,20 @@ import Observation
     @ObservationIgnored private var drag: SpectrumDrag?
     @ObservationIgnored private var saving: Task<Void, Never>?
 
-    public init(store: any SettingsStore, output: (any AudioOutput)?,
+    public init(store: any SettingsStore, output: (any AudioOutput)?, input: (any AudioInput)? = nil,
                 makeSource: @escaping @Sendable (SourceSettings) -> any IQSource = ReceiverModel.standardSource) {
         self.store = store
         self.output = output
         self.makeSource = makeSource
         let saved = store.load().flatMap { try? JSONDecoder().decode(SavedState.self, from: $0) } ?? SavedState()
-        tuning = saved.tuning
         source = saved.source
-        device = saved.device
+        profiles = saved.profiles
+        var profile = saved.profiles[saved.source.kind.rawValue] ?? SourceProfile(saved.source.kind)
+        profile.tuning.setLimits(saved.source.kind.frequencyLimits)
+        tuning = profile.tuning
+        device = profile.device
+        hasCalibration = profile.isCalibrated
+        transmit = TransmitModel(settings: saved.transmit, input: input)
         display = saved.display
         isSquelchOn = saved.squelch != nil
         squelchLevel = saved.squelch ?? saved.squelchLevel
@@ -75,12 +90,14 @@ import Observation
         bookmarks = saved.bookmarks
         spectrum.setSmoothing(saved.display.smoothing)
         output?.volume = saved.volume
+        transmit.receiver = self
     }
 
     public nonisolated static func standardSource(_ settings: SourceSettings) -> any IQSource {
         switch settings.kind {
         case .simulation: SimulatedSource()
         case .rtlTCP: RTLTCPSource(host: settings.host.trimmingCharacters(in: .whitespaces), port: settings.port)
+        case .pluto: PlutoSource(host: settings.plutoHost.trimmingCharacters(in: .whitespaces), port: settings.plutoPort)
         }
     }
 
@@ -134,6 +151,8 @@ import Observation
             do {
                 try output?.start(new.audio)
                 state = .running(info)
+                tuning.setLimits(info.frequencies ?? source.kind.frequencyLimits)
+                if let port = new.transmitPort { transmit.attach(port, range: info.frequencies, spectrum: spectrum) }
                 // Verstärkung auf eine Stufe legen, die dieser Tuner hat.
                 if case .manual(let gain) = device.gain { setGain(gain) }
             } catch {
@@ -145,6 +164,8 @@ import Observation
     public func stop() { end(.stopped) }
 
     private func end(_ new: State) {
+        transmit.detach()
+        updateVolume()
         session?.stop()
         session = nil
         sessionID = nil
@@ -155,10 +176,32 @@ import Observation
 
     private func sourceChanged(from old: SourceSettings) {
         guard old != source else { return }
-        changed(from: old, to: source)
         // Andere Quelle: nicht mit der alten weiterlaufen.
         if isActive || state != .stopped { stop() }
+        if old.kind != source.kind {
+            profiles[old.kind.rawValue] = SourceProfile(tuning: tuning, device: device, isCalibrated: hasCalibration)
+            let profile = profiles[source.kind.rawValue] ?? SourceProfile(source.kind)
+            tuning = profile.tuning
+            tuning.setLimits(source.kind.frequencyLimits)
+            device = profile.device
+            hasCalibration = profile.isCalibrated
+        }
+        changed(from: old, to: source)
     }
+
+    // MARK: - Senden
+
+    /// Solange gesendet wird, bleibt die Abstimmung, wie sie ist.
+    private func retune(_ change: (inout TuningState) -> Void) {
+        if !transmit.isLocking { change(&tuning) }
+    }
+
+    func transmitChanged() { scheduleSaving() }
+
+    /// Der eigene Empfang schweigt, sonst käme er ins Mikrofon zurück.
+    func transmitPhaseChanged() { updateVolume() }
+
+    private func updateVolume() { output?.volume = isMuted || transmit.isLocking ? 0 : volume }
 
     // MARK: - Verarbeitung nachführen
 
@@ -178,6 +221,10 @@ import Observation
     private func changed<T: Equatable>(from old: T, to new: T) {
         guard old != new else { return }
         session?.update(settings)
+        scheduleSaving()
+    }
+
+    private func scheduleSaving() {
         saving?.cancel()
         saving = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
@@ -187,10 +234,19 @@ import Observation
 
     /// Auch beim Wechsel in den Hintergrund aufrufen.
     public func save() {
-        let state = SavedState(tuning: tuning, source: source, device: device,
-                               squelch: isSquelchOn ? squelchLevel : nil, squelchLevel: squelchLevel,
-                               deemphasis: deemphasis, stereo: stereo, display: display, volume: volume,
-                               steps: steps, bookmarks: bookmarks)
+        var state = SavedState()
+        state.source = source
+        state.profiles = profiles
+        state.profiles[source.kind.rawValue] = SourceProfile(tuning: tuning, device: device, isCalibrated: hasCalibration)
+        state.squelch = isSquelchOn ? squelchLevel : nil
+        state.squelchLevel = squelchLevel
+        state.deemphasis = deemphasis
+        state.stereo = stereo
+        state.display = display
+        state.volume = volume
+        state.steps = steps
+        state.bookmarks = bookmarks
+        state.transmit = transmit.settings
         if let data = try? JSONEncoder().encode(state) { store.save(data) }
     }
 
@@ -205,13 +261,13 @@ import Observation
     public static let stepChoices = [1, 10, 100, 500, 1_000, 5_000, 6_250, 8_333, 9_000, 10_000, 12_500,
                                      25_000, 50_000, 100_000, 200_000]
 
-    public func tune(to frequency: Int) { tuning.tune(to: frequency) }
-    public func tune(near hertz: Double) { tuning.tune(near: hertz, step: step) }
-    public func stepFrequency(by count: Int) { tuning.step(by: count, step: step) }
-    public func setMode(_ mode: DemodulationMode) { tuning.setMode(mode) }
-    public func setBandwidth(_ hertz: Double) { tuning.setBandwidth(hertz) }
-    public func setSampleRate(_ rate: Int) { tuning.setSampleRate(rate) }
-    public func pan(by hertz: Double) { tuning.pan(by: hertz) }
+    public func tune(to frequency: Int) { retune { $0.tune(to: frequency) } }
+    public func tune(near hertz: Double) { retune { $0.tune(near: hertz, step: step) } }
+    public func stepFrequency(by count: Int) { retune { $0.step(by: count, step: step) } }
+    public func setMode(_ mode: DemodulationMode) { retune { $0.setMode(mode) } }
+    public func setBandwidth(_ hertz: Double) { retune { $0.setBandwidth(hertz) } }
+    public func setSampleRate(_ rate: Int) { retune { $0.setSampleRate(rate) } }
+    public func pan(by hertz: Double) { retune { $0.pan(by: hertz) } }
     public func zoom(by factor: Double, around hertz: Double) { tuning.zoom(by: factor, around: hertz) }
     public var zoomLevel: Double {
         get { tuning.zoomLevel }
@@ -219,8 +275,8 @@ import Observation
     }
 
     public func go(to band: Band) {
-        tuning.setMode(band.mode)
-        tuning.tune(near: (band.low + band.high) / 2, step: step)
+        setMode(band.mode)
+        tune(near: (band.low + band.high) / 2)
     }
 
     // MARK: - Ziehen im Spektrum
@@ -233,7 +289,8 @@ import Observation
     }
 
     public func drag(to x: Double, width: Double) {
-        drag?.move(to: x, width: width, step: step, tuning: &tuning)
+        let step = step
+        retune { drag?.move(to: x, width: width, step: step, tuning: &$0) }
     }
 
     public func endDrag() { drag = nil }
@@ -255,6 +312,38 @@ import Observation
         if let frame = spectrum.current { display.levels = .fitting(frame) }
     }
 
+    /// Frequenz des stärksten Signals im eingestellten Kanal, genauer als eine
+    /// Linie des Spektrums.
+    public var measuredCarrier: Double? {
+        guard let frame = spectrum.current, isActive else { return nil }
+        let bins = Double(frame.levels.count), width = frame.span / bins
+        let channel = tuning.channel
+        // SSB: Auch ein Träger knapp neben der Nullstelle soll zählen.
+        let low = Int((channel.lowerBound - 1_000 - frame.center) / width + bins / 2)
+        let high = Int((channel.upperBound + 1_000 - frame.center) / width + bins / 2)
+        guard low >= 1, high < frame.levels.count - 1, low < high,
+              let peak = (low...high).max(by: { frame.levels[$0] < frame.levels[$1] }),
+              Double(frame.levels[peak]) > SignalMeter.noiseFloor(frame) + 10 else { return nil }
+        // Scheitel der Parabel durch drei Punkte
+        let a = Double(frame.levels[peak - 1]), b = Double(frame.levels[peak]), c = Double(frame.levels[peak + 1])
+        let curve = a - 2 * b + c
+        let shift = curve < 0 ? min(max(0.5 * (a - c) / curve, -0.5), 0.5) : 0
+        return frame.center + (Double(peak) + shift - bins / 2) * width
+    }
+
+    /// Bestimmt den Fehler des Oszillators an einem Träger, dessen wahre
+    /// Frequenz bekannt ist. false: nichts zu messen oder nicht glaubhaft.
+    @discardableResult
+    public func calibrate(truth: Int) -> Bool {
+        guard !transmit.isBusy, let shown = measuredCarrier else { return false }
+        let correction = settings.device.correction(shown: shown, truth: Double(truth))
+        guard abs(correction) <= 100 else { return false }
+        let step = source.kind.correctionStep
+        device.correction = (correction / step).rounded() * step
+        hasCalibration = true
+        return true
+    }
+
     // MARK: - Lesezeichen
 
     public func addBookmark(named name: String) {
@@ -267,7 +356,9 @@ import Observation
     public func removeBookmark(_ id: Bookmark.ID) { bookmarks.removeAll { $0.id == id } }
 
     public func open(_ bookmark: Bookmark) {
-        tuning.setMode(bookmark.mode, bandwidth: bookmark.bandwidth)
-        tuning.tune(to: bookmark.frequency)
+        retune {
+            $0.setMode(bookmark.mode, bandwidth: bookmark.bandwidth)
+            $0.tune(to: bookmark.frequency)
+        }
     }
 }

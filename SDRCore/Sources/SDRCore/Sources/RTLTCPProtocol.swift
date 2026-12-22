@@ -92,7 +92,7 @@ public enum RTLTCP {
         }
         if old?.sampleRate != new.sampleRate { send(.sampleRate, new.sampleRate) }
         if old?.correction != new.correction, old != nil || new.correction != 0 {
-            send(.correction, new.correction)
+            send(.correction, Int(new.correction.rounded()))
         }
         // Direct Sampling verstellt das Gerät; die Frequenz danach neu setzen.
         if old?.center != new.center || old?.directSampling != new.directSampling {

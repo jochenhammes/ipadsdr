@@ -1,8 +1,39 @@
 import Foundation
 
 public enum SourceKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case simulation, rtlTCP
+    case simulation, rtlTCP, pluto
     public var id: String { rawValue }
+
+    public var sampleRates: [Int] { self == .pluto ? Pluto.sampleRates : DeviceSettings.sampleRates }
+
+    /// Abstimmbereich, solange das Gerät keinen genannt hat.
+    var frequencyLimits: ClosedRange<Int> {
+        self == .pluto ? 70_000_000...6_000_000_000 : TuningState.frequencyLimits
+    }
+
+    /// Digitale AGC, Direct Sampling und Antennenspeisung hat nur der RTL-SDR.
+    public var hasStickOptions: Bool { self != .pluto }
+
+    /// Schrittweite der Frequenzkorrektur in ppm. rtl_tcp kennt nur ganze.
+    public var correctionStep: Double { self == .pluto ? 0.1 : 1 }
+}
+
+/// Einstellungen, die sich jede Quelle für sich merkt.
+struct SourceProfile: Equatable, Codable {
+    var tuning: TuningState
+    var device: DeviceSettings
+    /// `device.correction` wurde an einem bekannten Sender bestimmt.
+    var isCalibrated = false
+
+    init(_ kind: SourceKind) {
+        tuning = kind == .pluto ? TuningState(frequency: 433_500_000, sampleRate: 3_072_000, mode: .nfm) : TuningState()
+        tuning.setLimits(kind.frequencyLimits)
+        device = DeviceSettings(center: 0, sampleRate: tuning.sampleRate)
+    }
+
+    init(tuning: TuningState, device: DeviceSettings, isCalibrated: Bool) {
+        (self.tuning, self.device, self.isCalibrated) = (tuning, device, isCalibrated)
+    }
 }
 
 public struct SourceSettings: Equatable, Codable, Sendable {
@@ -10,6 +41,9 @@ public struct SourceSettings: Equatable, Codable, Sendable {
     /// RTLBridge auf demselben iPad.
     public var host = "127.0.0.1"
     public var port = RTLTCP.defaultPort
+    /// So meldet sich ein Pluto ab Werk am USB.
+    public var plutoHost = "192.168.2.1"
+    public var plutoPort = IIODClient.defaultPort
 
     public init() {}
 }
@@ -40,9 +74,9 @@ public struct Bookmark: Equatable, Codable, Sendable, Identifiable {
 
 /// Was einen Neustart der App übersteht.
 struct SavedState: Codable {
-    var tuning = TuningState()
     var source = SourceSettings()
-    var device = DeviceSettings(center: 0, sampleRate: 2_048_000)
+    /// Nach `SourceKind.rawValue`
+    var profiles: [String: SourceProfile] = [:]
     var squelch: Double?
     var squelchLevel = -60.0
     var deemphasis = Deemphasis.europe
@@ -51,6 +85,28 @@ struct SavedState: Codable {
     var volume = 0.7
     var steps: [String: Int] = [:]
     var bookmarks: [Bookmark] = []
+    var transmit = TransmitSettings()
+
+    init() {}
+
+    /// Was fehlt oder nicht zu lesen ist, bekommt den Standardwert; der Rest bleibt.
+    init(from decoder: any Decoder) throws {
+        let all = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ standard: T) -> T {
+            (try? all.decodeIfPresent(T.self, forKey: key)) ?? standard
+        }
+        source = read(.source, source)
+        profiles = read(.profiles, profiles)
+        squelch = read(.squelch, squelch)
+        squelchLevel = read(.squelchLevel, squelchLevel)
+        deemphasis = read(.deemphasis, deemphasis)
+        stereo = read(.stereo, stereo)
+        display = read(.display, display)
+        volume = read(.volume, volume)
+        steps = read(.steps, steps)
+        bookmarks = read(.bookmarks, bookmarks)
+        transmit = read(.transmit, transmit)
+    }
 }
 
 /// Speicher für die Einstellungen; in Tests ohne Dateisystem.
