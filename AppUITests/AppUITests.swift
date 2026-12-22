@@ -60,6 +60,7 @@ import XCTest
         photo("01-start")
         start(app)
         waitForSignal(app, atLeast: 25)
+        XCTAssertTrue(app.buttons["pegel-auto"].isEnabled)
         app.buttons["pegel-auto"].tap()
         Thread.sleep(forTimeInterval: 6)
         photo("02-ukw")
@@ -119,6 +120,13 @@ import XCTest
         app.buttons["pegel-auto"].tap()
         Thread.sleep(forTimeInterval: 4)
         photo("08-hochformat")
+
+        // Weitere Abschnitte: Farben und Bandplan.
+        app.buttons["abschnitt-quelle"].tap()
+        app.buttons["abschnitt-anzeige"].tap()
+        app.buttons["abschnitt-bandplan"].tap()
+        Thread.sleep(forTimeInterval: 1)
+        photo("09-abschnitte")
         XCUIDevice.shared.orientation = .landscapeLeft
     }
 }

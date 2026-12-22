@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import SDRCore
 
@@ -220,6 +222,23 @@ import Testing
         #expect(output.ring == nil)
         try await Task.sleep(for: .milliseconds(150))
         #expect(model.status == ReceiverStatus())       // keine Nachzügler
+    }
+
+    /// Ansichten, die nur `isActive` lesen, müssen Start und Stopp mitbekommen.
+    @Test func activityIsObservable() {
+        let model = ReceiverModel(store: MemoryStore(), output: nil)
+        let changes = Mutex(0)
+        func observe() {
+            withObservationTracking { _ = model.isActive } onChange: { changes.withLock { $0 += 1 } }
+        }
+        observe()
+        model.start()
+        #expect(model.isActive)
+        #expect(changes.withLock { $0 } == 1)
+        observe()
+        model.stop()
+        #expect(!model.isActive)
+        #expect(changes.withLock { $0 } == 2)
     }
 
     @Test func showsFailure() async {

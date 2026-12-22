@@ -52,7 +52,7 @@ import Observation
     @ObservationIgnored private let store: any SettingsStore
     @ObservationIgnored private let output: (any AudioOutput)?
     @ObservationIgnored private let makeSource: @Sendable (SourceSettings) -> any IQSource
-    @ObservationIgnored private var session: ReceiverSession?
+    private var session: ReceiverSession?
     @ObservationIgnored private var drag: SpectrumDrag?
     @ObservationIgnored private var saving: Task<Void, Never>?
 

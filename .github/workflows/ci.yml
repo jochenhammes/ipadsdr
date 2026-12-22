@@ -74,6 +74,8 @@ jobs:
               for a in test["attachments"]:
                   os.rename(a["exportedFileName"], a["suggestedHumanReadableName"].split("_")[0] + os.path.splitext(a["exportedFileName"])[1])
           PY
+          # Querformat liegt gedreht vor.
+          for f in 0[1-7]-*.png; do sips -r 270 "$f" > /dev/null; done
           ls -la
       - uses: actions/upload-artifact@v4
         if: always()

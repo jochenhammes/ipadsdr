@@ -71,9 +71,10 @@ private struct Setting<Content: View>: View {
 
     var body: some View {
         HStack {
-            Text(title).foregroundStyle(.secondary)
+            Text(title).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 8)
-            content
+            // Auswahltexte brechen sonst um und ragen in die Nachbarzeilen.
+            content.fixedSize()
         }
         .frame(minHeight: 30)
     }
@@ -163,7 +164,6 @@ private struct SourceSection: View {
             Setting("Korrektur") {
                 Stepper("\(model.device.correction) ppm", value: $model.device.correction, in: -200...200)
                     .monospacedDigit()
-                    .fixedSize()
             }
             Setting("Direct Sampling") {
                 Picker("Direct Sampling", selection: $model.device.directSampling) {
@@ -173,7 +173,7 @@ private struct SourceSection: View {
                 }
             }
             Toggle("Digitale AGC", isOn: $model.device.digitalAGC)
-            Toggle("Bias-T (Speisung der Antenne)", isOn: $model.device.biasTee)
+            Toggle("Bias-T (Antennenspeisung)", isOn: $model.device.biasTee)
             if model.device.biasTee {
                 Label("Am Antennenanschluss liegen etwa 4,5 V an.", systemImage: "bolt.fill")
                     .font(.caption)
@@ -330,7 +330,7 @@ private struct BookmarkSection: View {
                 }
             }
             if model.bookmarks.isEmpty {
-                Text("Noch keine. Langes Drücken auf einen Eintrag löscht ihn wieder.")
+                Text("Noch keine. Einträge lassen sich durch langes Drücken löschen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
