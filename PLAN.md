@@ -1,42 +1,41 @@
-# Plan: SDR-Empfänger-App für das iPad (M4) im Stil von SDR++
+# Plan: SDR-App für das iPad (M4) im Stil von SDR++
 
 Stand: 22.12.2026. Grundlage: [arvedviehweger/RTL-SDR-USB-iPadOS](https://github.com/arvedviehweger/RTL-SDR-USB-iPadOS)
 (Commit `5cd0b84`, Build 23).
 
 ## 1. Kurzfassung
 
-Der schwierigste Teil, USB-Zugriff auf den RTL-SDR unter iPadOS, ist gelöst:
-das Projekt liefert einen DriverKit-Treiber, der als App **RTLBridge** kostenlos
-[im App Store](https://apps.apple.com/us/app/rtlbridge/id6823332375) ist
+Eine App im Stil von SDR++ für zwei Geräte: **RTL-SDR** (Empfang) und **ADALM-PLUTO**
+(Empfang sowie Senden in SSB und NFM). Spektrum, Wasserfall und Empfang sind gebaut und
+unter Linux und im Simulator geprüft, noch nicht am echten iPad.
+
+Drei Wege zu den IQ-Daten, alle hinter derselben Schnittstelle:
+
+| | A: rtl_tcp | B: Pluto | C: RTL-SDR direkt |
+|---|---|---|---|
+| Wie | TCP zu RTLBridge auf dem iPad oder zu einem Rechner | TCP zum Pluto am USB-Anschluss oder im Netz | Treiber von RTLBridge (IOKit) |
+| Sonderrecht von Apple | keines | keines | `communicates-with-drivers` |
+| Kostenloses Apple-Konto | genügt | genügt | vermutlich nicht |
+| Senden | nein | **ja** | nein |
+| Unter Linux testbar | ja | ja | nein |
+| Rolle | **fertig** | **als Nächstes** | wahlfrei, später |
+
+Den USB-Zugriff auf den RTL-SDR löst
+[RTLBridge](https://apps.apple.com/us/app/rtlbridge/id6823332375), kostenlos im App Store
 ([Meldung bei rtl-sdr.com](https://www.rtl-sdr.com/rtlbridge-rtl-sdr-ipad-driver-now-available-on-the-app-store-with-v4l-support/)).
-Wir schreiben **keinen eigenen Treiber**, sondern eine Empfänger-App, die ihn nutzt.
-
-Zwei Wege zu den IQ-Daten, beide hinter derselben Schnittstelle:
-
-| | A: rtl_tcp | B: direkt am Treiber |
-|---|---|---|
-| Wie | TCP zu `127.0.0.1:1234` (RTLBridge) oder zu einem PC/Raspberry Pi | IOKit User Client + Shared-Memory-Ringpuffer |
-| Sonderrecht von Apple | keines | `communicates-with-drivers` |
-| RTLBridge muss | laufen, Server an | nur installiert und Treiber aktiviert sein |
-| Simulator | ja (Server im Netz) | nein |
-| Rolle | **zuerst bauen** | Zielzustand |
-
-Einen eigenen, mit unserer App ausgelieferten Treiber (Fork) planen wir nicht ein:
-er braucht zusätzlich Apples USB-Transport-Freigabe für die Vendor-ID, und zwei
-installierte Treiber würden um denselben Stick konkurrieren.
+Wir schreiben **keinen eigenen Treiber**: Er bräuchte Apples USB-Freigabe für die Vendor-ID,
+und zwei Treiber würden um denselben Stick konkurrieren.
 
 ## 2. Voraussetzungen
 
 - iPad mit M-Chip, iPadOS 26 oder neuer (M4 passt).
-- RTL-SDR (RTL2832U; Tuner R820T/R820T2/R860, R828D, R828S, E4000) und USB-C-Adapter.
-  Laut Projekt am Gerät geprüft: R820T2 und teilweise V4L; V4 und E4000 noch nicht.
-- Mac mit Xcode.
-- Apple Developer Program (kostenpflichtig). Ob ein kostenloses Konto für das
-  Treiber-Entitlement reicht, ließ sich nicht klären; davon nicht ausgehen.
-- **Als Erstes erledigen:** `com.apple.developer.driverkit.communicates-with-drivers`
-  bei Apple beantragen bzw. in Xcode prüfen, ob sich die Capability ohne Antrag
-  hinzufügen lässt. Die Anleitung des Treiberprojekts sagt, sie müsse beantragt werden.
-  Weg A ist davon nicht betroffen.
+- Für A und C: RTL-SDR und USB-C-Adapter. Laut RTLBridge am Gerät geprüft: R820T2 und
+  teilweise V4L; V4 und E4000 noch nicht.
+- Für B: Pluto oder Pluto+, einmalig auf NCM umgestellt (Abschnitt 6.1).
+- Zum Senden: Amateurfunklizenz, Abschlusswiderstand, Dämpfungsglieder, passender Tief- oder Bandpass.
+- Mac mit Xcode 26 und ein **kostenloses Apple-Konto**. Die App läuft damit auf dem eigenen
+  iPad, muss aber alle sieben Tage neu installiert werden. TestFlight und App Store brauchen das
+  bezahlte Konto, Weg C vermutlich auch.
 
 ## 3. Architektur
 
@@ -44,8 +43,9 @@ installierte Treiber würden um denselben Stick konkurrieren.
  IQ-Quelle (Protokoll IQSource)
  ├─ RTLTCPSource     (Sockets)
  ├─ SimulatedSource  (erfundene Sender)
- └─ RTLBridgeSource  (IOKit, RTLSDRShared.h; folgt in M3)
-        │ u8 I/Q
+ ├─ PlutoSource      (iiod über Sockets; folgt in M3)
+ └─ RTLBridgeSource  (IOKit, RTLSDRShared.h; wahlfrei)
+        │ I/Q als u8 oder s16
         ▼
  Lese-Thread ──► eigener Puffer
         │
@@ -55,6 +55,8 @@ installierte Treiber würden um denselben Stick konkurrieren.
                   ► Demodulator ► Squelch / AGC ► Resampler 48 kHz
                   ► Audio-Ringpuffer ► AVAudioSourceNode
 ```
+
+Der Sendeweg läuft in Gegenrichtung und getrennt davon (Abschnitt 6.4). Nur der Pluto bietet ihn an.
 
 Projektstruktur (siehe [README](README.md)):
 
@@ -70,10 +72,10 @@ Kerns bei 3,2 MS/s (x86-Server).
 
 Die Schnittstelle `IQSource` steht in `SDRCore/Sources/SDRCore/Sources/IQSource.swift`.
 
-## 4. Was wir aus dem Projekt übernehmen
+## 4. Was wir aus RTL-SDR-USB-iPadOS übernehmen
 
 Bisher keinen Code: Die Signalverarbeitung ist neu geschrieben, damit sie unter Linux testbar
-ist. Für den Direktzugriff (M3) kommen dazu:
+ist. Für den Direktzugriff kommen dazu:
 
 | Datei | Verwendung |
 |---|---|
@@ -113,25 +115,233 @@ Bedienung für Touch, Trackpad und Tastatur:
 
 Betriebsarten:
 
-| Modus | Bandbreite (Vorgabe) | Phase |
-|---|---|---|
-| WFM (Stereo, RDS) | 180 kHz | 2 |
-| NFM | 12,5 kHz | 3 |
-| AM | 10 kHz | 3 |
-| USB / LSB / DSB | 2,7 / 2,7 / 6 kHz | 4 |
-| CW | 500 Hz | 4 |
-| RAW (IQ) | = VFO | 5 |
+| Modus | Bandbreite (Vorgabe) | Empfang | Senden (Pluto) |
+|---|---|---|---|
+| WFM (Stereo) | 200 kHz | ✅ | – |
+| NFM | 12,5 kHz | ✅ | M4/M5 |
+| AM, DSB | 10 / 6 kHz | ✅ | – |
+| USB / LSB | 2,7 kHz | ✅ | M4/M5 |
+| CW | 500 Hz | ✅ | später möglich |
+| RAW (IQ) | = VFO | M7 | – |
 
-## 6. Meilensteine
+## 6. ADALM-PLUTO
+
+Der Pluto ist aus Sicht des iPads kein USB-Funkgerät, sondern ein Netzwerkadapter mit einem
+Server dahinter. Die App braucht deshalb **weder Treiber noch Sonderrecht noch bezahltes
+Konto**. Dieselbe Anbindung gilt für USB, Ethernet (Pluto+) und WLAN.
+
+```
+ iPad ── USB-C ──► Pluto: USB-Ethernet (NCM) ──► iiod, TCP 30431 ──► AD9361/AD9363
+```
+
+### 6.1 Einmalig am Pluto einrichten (am Rechner)
+
+1. **USB-Netzwerk auf NCM stellen.** Der Auslieferungszustand RNDIS funktioniert auf
+   iPadOS nicht. In `config.txt` auf dem Pluto-Laufwerk:
+
+   ```ini
+   [SYSTEM]
+   usb_ethernet_mode = ncm
+   ```
+
+   Speichern, Laufwerk **auswerfen** (nicht abziehen), kurz warten, neu anstecken.
+   Die Tezuka-Firmware kennt dieselbe Einstellung.
+2. **Adresse prüfen.** Voreinstellung ist `192.168.2.1`. Nutzt der WLAN-Router dasselbe
+   Netz (`192.168.2.x`, verbreitet bei Speedport), unter `[NETWORK]` `ipaddr` und
+   `ipaddr_host` ändern, etwa auf `192.168.42.1` und `192.168.42.10`.
+3. **Frequenzbereich.** Ein unveränderter Pluto reicht von 325 bis 3800 MHz: 70 cm und
+   23 cm gehen, **2 m und UKW nicht**. Als AD9364 angemeldet sind es 70 bis 6000 MHz, dann
+   allerdings außerhalb der zugesicherten Werte des Chips. Per SSH auf dem Pluto:
+
+   ```sh
+   fw_setenv attr_name compatible
+   fw_setenv attr_val ad9364
+   fw_setenv compatible ad9364
+   reboot
+   ```
+
+   Kurzwelle geht nur mit Konverter. Pluto+ und Tezuka können schon anders eingestellt sein.
+
+**Probe ohne eine Zeile Code:** Pluto ans iPad, in Safari `http://192.168.2.1` öffnen.
+Erscheint die Seite des Pluto, trägt der Weg.
+
+Die App fragt den erlaubten Bereich beim Gerät ab (`frequency_available`) und nimmt ihn
+nicht an. In der Verbindungsmaske steht die **IP-Adresse** als Vorgabe; `pluto.local` oder
+`plutoplus.local` lieferte in `pluto-tx` zeitweise unerreichbare Adressen.
+
+### 6.2 Anbindung
+
+Ein eigener kleiner iiod-Client in Swift auf dem vorhandenen `Socket`, kein libiio. Das
+Textprotokoll umfasst wenige Befehle:
+
+| Befehl | Zweck |
+|---|---|
+| `VERSION`, `PRINT`, `TIMEOUT` | Verbindung, Geräteliste (XML) |
+| `READ` / `WRITE` `<gerät> INPUT\|OUTPUT <kanal> <attribut>` | Einstellungen |
+| `OPEN`, `READBUF` / `WRITEBUF`, `CLOSE` | Abtastwerte |
+
+| Gerät im Pluto | Rolle |
+|---|---|
+| `ad9361-phy` | Frequenz (`altvoltage0` RX, `altvoltage1` TX), Rate, Bandbreite, Verstärkung, Dämpfung |
+| `cf-ad9361-lpc` | Empfangsdaten |
+| `cf-ad9361-dds-core-lpc` | Sendedaten |
+
+**Drei getrennte Verbindungen:** Empfangsdaten, Sendedaten, Steuerung. Die Steuerung darf nie
+hinter einem blockierten Datenstrom warten, denn über sie wird abgeschaltet.
+
+- **Abtastrate 3,072 MS/s** für RX und TX gemeinsam: Beide hängen im AD9361 am selben Takt;
+  verschiedene Raten waren schon in `pluto-tx` ein ungelöstes Problem. 3,072 MS/s ist
+  64 × 48 kHz und liegt über der Grenze von 2,083 MS/s, ab der es ohne Zusatzfilter geht.
+- Über USB sind dauerhaft knapp 5 MS/s realistisch (`pluto-tx` maß 4,7–4,9 über das Netz).
+- **Für WLAN** lässt sich die Datenmenge mit dem ×8-Filter im Pluto auf 384 kS/s senken (später).
+- Empfang: 12 Bit rechtsbündig in 16 Bit. Senden: linksbündig, die unteren 4 Bit entfallen.
+  Verwechselt man das, ist das Signal um 24 dB falsch.
+- Verstärkung von Hand 0–73 dB oder AGC des Chips (`slow_attack`).
+
+### 6.3 Umbauten am vorhandenen Code
+
+| Heute | Künftig |
+|---|---|
+| `IQSink` liefert immer `u8` | Datenformat dazu: `u8` oder `s16` mit Vollausschlag |
+| Feste RTL-Raten in `DeviceSettings` | Fähigkeiten je Gerät: Bereich, Raten, Verstärkung, Extras, `canTransmit` |
+| `SourceKind` = Simulation, rtl_tcp | plus `pluto` mit eigenen gemerkten Einstellungen |
+| `SDRSimulation` = rtl_tcp-Server | plus **simulierter Pluto** (iiod) mit Rückweg TX → RX |
+
+### 6.4 Senden: Signalweg
+
+SSB (USB/LSB) und NFM. Reihenfolge und Startwerte stammen aus `pluto-tx`, wo sie offline
+gemessen und auf Sendung gehört wurden:
+
+```
+Mikrofon 48 kHz
+  ► Bandpass 300–2700 Hz (SSB) / 300–3000 Hz (NFM)
+  ► Rauschtor ► AGC (höchstens ×4) ► Kompressor 4:1 ab −18 dB ► Mikrofonregler
+  ► weicher Begrenzer 20:1 ab −3 dB ► harter Begrenzer ±1
+        │
+        ├─ SSB: Hilbert, 401 Koeffizienten, bei 48 kHz ► USB oder LSB
+        │
+        └─ NFM: +12 dB ► Preemphasis 750 µs ► Begrenzer 0,75 ► Tiefpass 3 kHz
+                ► + CTCSS/DCS (12 % des Hubs) ► FM, Hub ±2,5 oder ±5 kHz
+        │
+        ▼
+  Hochsetzen ×64 auf 3,072 MS/s ► Sendetor ► s16 ► WRITEBUF
+```
+
+- **Hilbert bei 48 kHz, nicht bei der Senderate:** sonst entstehen beide Seitenbänder.
+- **Sendetor ganz am Ende:** FM aus Stille ist ein voller Träger. Nur das Mikrofon stumm zu schalten reicht nicht.
+- **Digital nahe Vollausschlag, Leistung über die Dämpfung** (0 bis −89,75 dB).
+- Relaisbetrieb: Ablage −600 kHz (2 m) und −7,6 MHz (70 cm), CTCSS/DCS, 1750-Hz-Rufton.
+- Mikrofon und Pluto haben verschiedene Takte. Bei 50 ppm sind das in 3 Minuten 9 ms, das fängt
+  ein Puffer von etwa 60 ms ab.
+
+**Offener Punkt bei SSB: Seitenband-Unterdrückung.** `pluto-tx` unterdrückt das falsche
+Seitenband rechnerisch um mehr als 60 dB, auf Sendung kamen in einem Versuch nur etwa **13 dB** an.
+Die Ursache ist nicht geklärt, vermutet wird der analoge Teil des Chips. Der Treiber gleicht ihn nach einem
+Frequenzwechsel erst bei Sprüngen über 100 MHz neu ab. Vorgehen:
+
+1. Nach dem Abstimmen gezielt abgleichen (`calib_mode` = `tx_quad`), nie während einer
+   Sendung. Dabei kann kurz ein Messton austreten; das erst am Abschlusswiderstand prüfen.
+2. Per Kabel mit einem zweiten Empfänger messen, bei mehreren `rf_bandwidth`.
+3. Reicht das nicht: Amplituden- und Phasenfehler digital vorab ausgleichen.
+
+**SSB geht erst auf die Antenne, wenn Restträger und falsches Seitenband mindestens 40 dB
+unter dem Nutzsignal liegen** (mein Vorschlag für die Grenze).
+
+### 6.5 Senden: Sicherheit
+
+Grundsatz aus `pluto-tx`: Das Schließen des Datenstroms schaltet den Sender **nicht** ab, und
+Dämpfung allein lässt Reste des Trägers durch. Sicher ist nur **Dämpfung −89,75 dB und
+Sende-Oszillator aus** (`powerdown = 1`).
+
+`TransmitGuard` besitzt die Steuerverbindung und ist die einzige Stelle, die den Sender ein-
+oder ausschalten darf:
+
+| | Reihenfolge |
+|---|---|
+| Verbinden | **zuerst sicherer Zustand**, dann alles andere |
+| PTT drücken | prüfen ► Daten (Stille) laufen ► Oszillator an ► einrasten lassen ► Tor auf ► Dämpfung auf Sollwert |
+| PTT loslassen | Tor zu ► Dämpfung −89,75 ► Oszillator aus ► zurücklesen |
+| Fehler, NOT-AUS | Dämpfung und Oszillator, jeder Schritt unabhängig vom anderen, wiederholbar |
+
+Abgeschaltet wird bei:
+
+- PTT los, NOT-AUS, Sendezeit abgelaufen (Vorgabe 3 min)
+- App verlassen, Bildschirm gesperrt, Anruf, Mikrofon oder Tonweg gewechselt
+- Datenstrom stockt, Steuerung antwortet nicht, Frequenz außerhalb des Bandes
+
+Weitere Regeln:
+
+- **Freischalten:** Senden ist ab Werk aus. Es verlangt Rufzeichen und Bestätigung der Lizenz.
+- **Nur in Amateurbändern**, das ganze Signal samt Bandbreite muss hineinpassen. Anders als in
+  `pluto-tx` ist das eine Sperre, keine Warnung. Start mit 2 m, 70 cm und 23 cm; weitere Bänder erst nach
+  Abgleich mit der AFuV.
+- **Leistungsgrenze −20 dB** wie in `pluto-tx`, mehr nur nach eigenem Entsperren.
+- Angezeigt wird der **zurückgelesene** Zustand des Geräts (alle 500 ms), nicht der Sollwert.
+- Jeder Tastendruck bekommt eine laufende Nummer. Ein alter Zeitgeber darf die nächste Sendung nicht beenden.
+- „Senden aktiv" wird nie gespeichert.
+
+**Restrisiko:** Stürzt die App beim Senden ab, kann sie nicht mehr abschalten. Der Oszillator
+bliebe an. Beim Abziehen des USB-Kabels verliert der Pluto den Strom, mit eigenem Netzteil oder
+im Netzwerk nicht. Gegenmittel ist ein kleiner **Wächter auf dem Pluto**: läuft der Oszillator länger als
+eine Sekunde ohne aktiven Sendepuffer, schaltet er in den sicheren Zustand. Vor Betrieb
+mit Endstufe Pflicht.
+
+### 6.6 Senden: Oberfläche
+
+```
+┌─ Senden ──────────────────────────────┐
+│ 432,150.000  USB   Ablage: keine      │   PTT halten, Doppeltipp rastet ein
+│ Leistung ━━━━●───────┆ −30 dB         │   Leertaste = PTT (nicht in Textfeldern)
+│ Mikrofon ▮▮▮▮▮▯▯▯   Kompr. an         │   Beim Senden: roter Rahmen, Restzeit,
+│ Gerät: Oszillator aus, −89,75 dB      │   Empfang stumm, Abstimmung gesperrt,
+│ [        PTT        ]   [ NOT-AUS ]   │   Spektrum zeigt das eigene Signal
+└───────────────────────────────────────┘
+```
+
+Halbduplex: Beim Senden pausiert der Empfang. Betriebsart und Frequenz kommen vom VFO. Eine
+Erinnerung an das Rufzeichen erscheint spätestens alle zehn Minuten.
+
+### 6.7 Frequenzgenauigkeit
+
+Der Oszillator eines Standard-Pluto darf um ±25 ppm abweichen, auf 70 cm rund ±11 kHz. Für NFM ist das
+grenzwertig, für SSB unbrauchbar. Deshalb **kein SSB-Senden ohne Abgleich**: Ein bekanntes Signal (Bake,
+Relais) im Wasserfall antippen, Sollfrequenz eingeben, die App rechnet die ppm. Vorzeichen wie in
+`pluto-tx`: positiv heißt, das Gerät läuft zu hoch. Derselbe Wert gilt für RX und TX.
+
+### 6.8 Was aus `pluto-tx` kommt
+
+[jochenhammes/pluto-tx](https://github.com/jochenhammes/pluto-tx) (Stand `1c21042`) ist Python auf
+GNU Radio und läuft so nicht auf dem iPad. Übernommen werden **Verfahren, Zahlenwerte und
+Prüfungen**, neu geschrieben in Swift:
+
+| Datei in `pluto-tx` | Verwendung |
+|---|---|
+| `pluto_tx/safety.py`, `devices/pluto.py` | Vorlage für `TransmitGuard`: sicherer Zustand, Reihenfolge, Rücklesen |
+| `pluto_tx/dynamics.py` | Kompressor und Begrenzer, fast 1:1 übertragbar |
+| `pluto_tx/emphasis.py`, `freq_correction.py` | reine Formeln, 1:1 |
+| `pluto_tx/dcs.py`, CTCSS-Tabelle in `config.py` | Codes, Golay-Wort, nahtlose Schleife |
+| `pluto_tx/flowgraph.py` | Reihenfolge der Kette, AGC- und Filterwerte |
+| `config.py`: `DE_AMATEUR_BANDS_HZ` | Grundlage der Bandsperre |
+| `tests/test_fm_voice.py`, `test_tx_subtone_lsb.py`, `test_freq_correction.py` | dieselben Prüfungen in Swift |
+| `backlog/DEVELOPMENT_HISTORY.md` | Fehler, die wir nicht wiederholen |
+
+Nicht übernommen: GNU-Radio-Blöcke, gr-iio, Oberfläche, Digimodes. FT8, JS8, APRS, M17 und
+andere wären später möglich, dann mit eigener Lizenzprüfung.
+
+**Lizenz:** `pluto-tx` steht unter GPLv3. Als Urheber kannst du deine eigenen Teile auch anders
+freigeben; die Tabelle nennt nur solche. `js8_tables.py` stammt dagegen aus JS8Call und bleibt GPL. Vor der
+Übernahme legen wir fest, unter welcher Lizenz dieses Repo steht (Abschnitt 10).
+
+## 7. Meilensteine
 
 Jeder Schritt endet mit etwas, das man ausprobieren kann.
 
-**M0 – Probelauf (vor jeder Zeile Code)**
-RTLBridge installieren, Treiber in den Einstellungen aktivieren, Stick anstecken,
-Diagnose ausführen. Parallel das Entitlement klären.
-*Fertig, wenn:* der Verbindungstest grün ist.
+**M0 – Probelauf (ohne Code)**
+Pluto auf NCM stellen und am iPad in Safari öffnen (Abschnitt 6.1). RTLBridge installieren,
+Treiber aktivieren, Diagnose ausführen.
+*Fertig, wenn:* die Pluto-Seite erscheint und der Verbindungstest von RTLBridge grün ist.
 
-**M1 – Gerüst und Spektrum** ✅ (Simulation und rtl_tcp; am Gerät noch offen)
+**M1 – Gerüst und Spektrum** ✅ (am Gerät noch offen)
 Projekt, rtl_tcp-Client, simulierte Sender, FFT, Metal-Spektrum und -Wasserfall, Oberfläche.
 
 **M2 – Hören** ✅ (am Gerät noch offen)
@@ -139,23 +349,40 @@ WFM mit Stereo, NFM, AM, DSB, USB, LSB, CW; Rauschsperre, AGC, Verstärkung, ppm
 Direct Sampling, Lesezeichen, Bandplan, gespeicherte Einstellungen.
 *Fertig, wenn:* ein echter Sender auf dem iPad zehn Minuten ohne Aussetzer spielt.
 
-**M3 – Direktzugriff** (braucht Mac, iPad und Entitlement)
-`RTLBridgeSource` mit An- und Abstecken.
-*Fertig, wenn:* Empfang funktioniert, ohne dass RTLBridge geöffnet ist.
+**M3 – Pluto empfangen** (Linux, ohne Mac)
+iiod-Client, simulierter Pluto, `PlutoSource`, Geräte-Fähigkeiten, Frequenzabgleich,
+`sdrtool pluto` für die Kommandozeile. **Schon beim Verbinden wird der Sender abgeschaltet.**
+*Fertig, wenn:* `sdrtool` am echten Pluto unter Linux zehn Minuten lückenlos empfängt.
 
-**M4 – Komfort**
-RDS, feinere Auflösung beim starken Vergrößern (Zoom-FFT), Aufnahme von IQ-Dateien als Quelle.
+**M4 – Sendekette** (Linux, ohne Mac, ohne HF)
+Tonaufbereitung, SSB, NFM, CTCSS/DCS, `TransmitGuard`, Bandsperre; alles gegen den simulierten Pluto.
+*Fertig, wenn:* der eigene Empfänger das eigene Signal hört und die Prüfungen aus Abschnitt 9 bestehen.
 
-**M5 – Aufnahme und Hintergrund**
-Audio- und IQ-Aufnahme in die Dateien-App, Wiedergabe aus Dateien,
-Weiterlaufen im Hintergrund, Sperrbildschirm-Steuerung.
+**M5 – Senden am Gerät**, streng in dieser Reihenfolge:
+1. `sdrtool` am Pluto mit Abschlusswiderstand: Einschalten, Abschalten, jeder Fehlerfall, Restträger.
+2. Wächter auf dem Pluto; App beim Senden abschießen und Verbindung trennen.
+3. Per Kabel und Dämpfungsglied auf den zweiten Empfänger: Hub, Bandbreite, Seitenband, Oberwellen.
+4. Oberfläche und Mikrofon auf dem iPad, wieder am Abschlusswiderstand.
+5. NFM mit kleiner Leistung an der Antenne; SSB erst nach bestandener Messung (Abschnitt 6.4).
 
-**M6 – Feinschliff und Verteilung**
-Leistung und Akku messen, TestFlight, gegebenenfalls App Store.
+*Fertig, wenn:* eine Verbindung in NFM und eine in SSB geklappt hat.
 
-Später möglich: Rauschunterdrückung, Scanner, ADS-B-Decoder.
+**M6 – Komfort**
+RDS, feinere Auflösung beim starken Vergrößern (Zoom-FFT), Pluto im WLAN mit 384 kS/s.
 
-## 7. Technische Fallstricke
+**M7 – Aufnahme und Hintergrund**
+Audio- und IQ-Aufnahme in die Dateien-App, Wiedergabe aus Dateien, Empfang im Hintergrund,
+Sperrbildschirm-Steuerung. Gesendet wird im Hintergrund nie.
+
+**M8 – Feinschliff**
+Leistung und Akku messen. TestFlight oder App Store nur mit bezahltem Konto.
+
+**Wahlfrei – RTL-SDR direkt**
+`RTLBridgeSource` mit An- und Abstecken. Der Nutzen ist klein: RTLBridge muss dann nur nicht mehr geöffnet sein.
+
+Später möglich: CW-Senden, Rauschunterdrückung, Scanner, Digimodes.
+
+## 8. Technische Fallstricke
 
 - **Ein Ringpuffer, ein Leser.** Im Direktmodus dürfen Radio und Server von RTLBridge
   nicht gleichzeitig laufen. Die App muss das erkennen und melden.
@@ -174,19 +401,61 @@ Später möglich: Rauschunterdrückung, Scanner, ADS-B-Decoder.
   Zeile die Mittenfrequenz merken. So wirken Regler und Umstimmen auch auf die Historie.
 - rtl_tcp: 12 Byte Kopf (`RTL0`, Tunertyp, Anzahl Gains), Befehle 5 Byte (Kommando + 32 Bit
   Big Endian). RTLBridge bedient nur einen Client.
-- Für Server im Netz braucht die App `NSLocalNetworkUsageDescription`.
+- Für Server im Netz und den Pluto braucht die App `NSLocalNetworkUsageDescription`,
+  zum Senden `NSMicrophoneUsageDescription`.
+- **Pluto-Kette:** iiod erwartet Zeilenende `\r\n`; Daten kommen in Blöcken mit eigener
+  Längenzeile, die Kanalmaske nur vor dem ersten.
+- **Zwei Programme am Pluto:** Läuft `pluto-tx` oder Web-TRX gleichzeitig, verstellen sie sich
+  gegenseitig Rate und Frequenz. Weichen zurückgelesene Werte ab, meldet die App das und sendet nicht.
+- **Stromversorgung:** Der Pluto braucht mehr Strom als ein RTL-Stick. Ob das iPad ihn dauerhaft
+  auch beim Senden versorgt, in M5 messen; sonst Hub mit Netzteil.
+- **Oberwellen und Nebenaussendungen:** Der Pluto hat keine Ausgangsfilter. An Antenne oder Endstufe
+  nur mit Tief- oder Bandpass für das Band.
+- **Kabelverbindung TX → RX** nur mit Dämpfungsglied, sonst droht Übersteuerung oder Schaden.
 
-## 8. Testen
+## 9. Testen
 
 - DSP-Unit-Tests mit synthetischen Signalen (bekannter Träger, FM/AM mit 1-kHz-Ton):
   Frequenz, Pegel, Klirrfaktor, Spiegelunterdrückung.
+- **Senden, unter Linux gegen den simulierten Pluto:** jeder Test sendet durch die ganze Kette und
+  wertet aus, was am simulierten Antennenanschluss ankommt.
+
+  | Prüfung | Soll |
+  |---|---|
+  | Falsches Seitenband (300–2700 Hz) und Restträger, digital | ≤ −60 dB |
+  | NFM-Hub bei lauter Sprache | nie mehr als 3 % über dem Sollhub |
+  | Ton nach Pre- und Deemphasis | im Sprachband gerade |
+  | CTCSS-Ton | 12 % des Hubs, richtige Frequenz |
+  | PTT los, NOT-AUS, Zeitablauf | Oszillator aus, Dämpfung −89,75 dB |
+  | Verbindung reißt in jedem einzelnen Schritt ab | kein Zustand „Oszillator an" nach Neuverbindung |
+  | Frequenz am Bandrand, Signal ragt hinaus | Sender bleibt aus |
+  | Neustart der App | Sender bleibt aus |
+
+- **Am echten Pluto unter Linux** mit `sdrtool`, bevor Mac und iPad nötig sind; Gegenprobe mit
+  `pluto-advanced-rx` als unabhängigem Empfänger.
 - Aufgezeichnete IQ-Dateien als Regressionstests.
 - GitHub Actions mit macOS-Runner: Pakete testen und App ohne Signierung bauen.
 - Am Gerät: Abstecken im Betrieb, `dropCount`, Hintergrund, Kopfhörerwechsel, Dauerlauf.
 
-## 9. Offene Fragen
+## 10. Offene Fragen
 
-1. Sind Mac und bezahltes Developer-Konto vorhanden?
-2. Welcher Stick (V3, V4, generisch)?
-3. Nur für eigene Geräte oder später App Store?
-4. Was ist wichtiger: UKW/Flugfunk/Amateurfunk auf UKW, oder Kurzwelle (dann SSB vorziehen)?
+1. **Lizenz dieses Repos?** Nötig, bevor Teile aus `pluto-tx` einfließen. GPLv3 ist am einfachsten,
+   passt aber schlecht zum App Store. Apache 2.0 oder MIT hält beides offen; dafür gibst du deine
+   übernommenen Teile entsprechend frei.
+2. Pluto oder Pluto+, welche Firmware, schon auf 70–6000 MHz umgestellt?
+3. Welche Bänder zuerst, und kommt eine Endstufe dahinter? Dann ist der Wächter Pflicht.
+4. Womit lässt sich messen (Spektrumanalysator, zweiter Empfänger, Dämpfungsglieder)?
+5. Welcher RTL-Stick (V3, V4, generisch)?
+
+Geklärt: Mac mit Apple-Chip und iPad sind da, ein bezahltes Entwicklerkonto nicht.
+
+## 11. Quellen zum Pluto
+
+- [Analog Devices: Pluto anpassen](https://github.com/analogdevicesinc/documentation/blob/main/docs/tools/pluto/users/customizing.rst)
+  (NCM, Adressen, Frequenzbereich) und
+  [Senden](https://github.com/analogdevicesinc/documentation/blob/main/docs/tools/pluto/users/transmit.rst)
+- [libiio 0.25](https://github.com/analogdevicesinc/libiio/tree/v0.25) (Protokoll von iiod) und der
+  [Linux-Treiber `ad9361.c`](https://github.com/analogdevicesinc/linux/blob/main/drivers/iio/adc/ad9361.c)
+- [Tezuka-Firmware](https://github.com/F5OEO/tezuka_fw)
+- [AFuV](https://www.gesetze-im-internet.de/afuv_2005/): Rufzeichen (§ 11), Nebenaussendungen (§ 16),
+  Bänder und Leistungen (Anlage 1). Vor M5 im Original nachlesen; ich konnte die Seite von hier nicht öffnen.

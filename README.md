@@ -9,6 +9,8 @@ Die App empfängt über **rtl_tcp**, also von
 oder von einem Rechner im Netz. Ohne Empfänger läuft sie mit einer eingebauten
 **Simulation** erfundener Sender.
 
+Geplant ist der **ADALM-PLUTO** als zweites Gerät: Empfang, dazu Senden in SSB und NFM.
+
 ## Aufbau
 
 | Ordner | Inhalt | läuft auf |
