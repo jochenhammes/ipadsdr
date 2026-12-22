@@ -31,7 +31,7 @@ jobs:
       matrix:
         runner: [macos-26, macos-26-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Umgebung
@@ -46,21 +46,26 @@ jobs:
                   for d in ds if "iPad Pro" in d["name"] and "13" in d["name"]]
           print(pads[-1]["udid"])')
           echo "SIMULATOR=$id" >> "$GITHUB_ENV"
-          xcrun simctl boot "$id"
       - name: Bauen
+        timeout-minutes: 20
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project iPadSDR.xcodeproj -scheme iPadSDR \
             -destination "id=$SIMULATOR" -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 \
-            | tee build.log | grep -E 'error:|warning:|BUILD|Testing failed' || { tail -60 build.log; exit 1; }
+            | tee build.log | grep --line-buffered -E 'error:|warning:|BUILD|CompileSwift|SwiftCompile|Metal'
+      - name: Bauprotokoll
+        if: failure()
+        run: tail -80 build.log
       - name: Oberfläche testen
+        timeout-minutes: 25
         run: |
           set -o pipefail
+          xcrun simctl boot "$SIMULATOR"
           xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
           xcodebuild test-without-building -project iPadSDR.xcodeproj -scheme iPadSDR \
             -destination "id=$SIMULATOR" -derivedDataPath build -resultBundlePath ergebnis.xcresult \
             -parallel-testing-enabled NO 2>&1 \
-            | grep -E "error:|Test Case|TEST|Assert|XCT"
+            | grep --line-buffered -E "error:|Test Case|TEST|Assert|XCT"
       - name: Bildschirmfotos ausgeben
         if: always()
         run: |
