@@ -44,7 +44,8 @@ iPad-Simulator. Die Bildschirmfotos hängen als `fotos` am Lauf.
 
 ## Auf dem iPad
 
-1. `iPadSDR.xcodeproj` in Xcode 26 öffnen.
+1. `iPadSDR.xcodeproj` in Xcode 26 öffnen. Fehlt dort die Metal-Toolchain, lädt sie
+   `xcodebuild -downloadComponent MetalToolchain`.
 2. Unter *Signing & Capabilities* für das Ziel `iPadSDR` das eigene Team wählen und bei
    Bedarf die Bundle-ID ändern. Sonderrechte braucht die App für rtl_tcp nicht.
 3. iPad wählen und starten.

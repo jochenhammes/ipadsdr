@@ -42,6 +42,8 @@ jobs:
                   for d in ds if "iPad Pro" in d["name"] and "13" in d["name"]]
           print(pads[-1]["udid"])')
           echo "SIMULATOR=$id" >> "$GITHUB_ENV"
+      - name: Metal-Toolchain laden
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Bauen
         timeout-minutes: 20
         run: |
