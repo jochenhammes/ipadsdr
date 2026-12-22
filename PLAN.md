@@ -1,6 +1,6 @@
 # Plan: SDR-Empfänger-App für das iPad (M4) im Stil von SDR++
 
-Stand: 21.12.2026. Grundlage: [arvedviehweger/RTL-SDR-USB-iPadOS](https://github.com/arvedviehweger/RTL-SDR-USB-iPadOS)
+Stand: 22.12.2026. Grundlage: [arvedviehweger/RTL-SDR-USB-iPadOS](https://github.com/arvedviehweger/RTL-SDR-USB-iPadOS)
 (Commit `5cd0b84`, Build 23).
 
 ## 1. Kurzfassung
@@ -42,9 +42,9 @@ installierte Treiber würden um denselben Stick konkurrieren.
 
 ```
  IQ-Quelle (Protokoll IQSource)
- ├─ RTLTCPSource     (Network.framework)
- ├─ RTLBridgeSource  (IOKit, RTLSDRShared.h)
- └─ FileSource       (Aufnahme / Testsignal)
+ ├─ RTLTCPSource     (Sockets)
+ ├─ SimulatedSource  (erfundene Sender)
+ └─ RTLBridgeSource  (IOKit, RTLSDRShared.h; folgt in M3)
         │ u8 I/Q
         ▼
  Lese-Thread ──► eigener Puffer
@@ -56,40 +56,31 @@ installierte Treiber würden um denselben Stick konkurrieren.
                   ► Audio-Ringpuffer ► AVAudioSourceNode
 ```
 
-Projektstruktur:
+Projektstruktur (siehe [README](README.md)):
 
 ```
-App/                  SwiftUI-Oberfläche, Metal-Views, Einstellungen
-Packages/SDRCore/     IQSource, RTLTCPSource, FileSource, DSP (ohne UI)
-Packages/RTLBridge/   C-Brücke + Swift-Wrapper (nur iPadOS)
+SDRCore/              Swift-Paket ohne Apple-Abhängigkeiten: DSP, Quellen,
+                      Abstimmregeln, App-Modell; Tests laufen unter Linux
+App/                  SwiftUI, Metal, AVFoundation
 ```
 
-Technik: Swift, SwiftUI, Metal, Accelerate (vDSP), AVFoundation, Network.
-Ein C++-DSP-Kern ist für diese Datenraten auf einem M4 voraussichtlich nicht nötig.
+Technik: eigene Signalverarbeitung in Swift mit SIMD-Typen statt Accelerate, POSIX-Sockets
+statt Network.framework. Beides läuft dadurch auch unter Linux. Gemessen: etwa 7 % eines
+Kerns bei 3,2 MS/s (x86-Server).
 
-```swift
-protocol IQSource: AnyObject {
-    var capabilities: SourceCapabilities { get }   // Frequenzbereich, Raten, Gains
-    func open() async throws
-    func setCenterFrequency(_ hz: UInt64) async throws
-    func setSampleRate(_ sps: UInt32) async throws
-    func setGain(_ gain: GainSetting) async throws
-    func start(_ sink: @escaping @Sendable (UnsafeBufferPointer<UInt8>) -> Void) throws
-    func stop()
-}
-```
+Die Schnittstelle `IQSource` steht in `SDRCore/Sources/SDRCore/Sources/IQSource.swift`.
 
 ## 4. Was wir aus dem Projekt übernehmen
 
-| Datei (unter `RTL-SDR Host/`, außer Header) | Verwendung |
+Bisher keinen Code: Die Signalverarbeitung ist neu geschrieben, damit sie unter Linux testbar
+ist. Für den Direktzugriff (M3) kommen dazu:
+
+| Datei | Verwendung |
 |---|---|
 | `RTL-SDR/include/RTLSDRShared.h` | unverändert: der Vertrag mit dem Treiber |
-| `RTLSDRBridge.c/.h` | unverändert: IOKit-Aufrufe und Hotplug |
-| `RTLSDRClient.swift` | Vorlage für `RTLBridgeSource`, ohne Selbsttest |
-| `Radio/SpectrumAnalyzer.swift` | FFT-Größe und Bildrate einstellbar machen |
-| `Radio/FMReceiver.swift` | `AudioOutput`, `AudioRing`, Ausgleich der Taktdrift (±0,1 %) |
-| `Radio/FMDemodulator.swift` | Stereo, Pilot-PLL, De-Emphasis; das feste Eingangsfilter (960 kS/s) durch den VFO ersetzen |
-| `Radio/RDSDecoder.swift` | unverändert für WFM |
+| `RTL-SDR Host/RTLSDRBridge.c/.h` | unverändert: IOKit-Aufrufe und Hotplug |
+| `RTL-SDR Host/RTLSDRClient.swift` | Vorlage für `RTLBridgeSource`, ohne Selbsttest |
+| `RTL-SDR Host/Radio/RDSDecoder.swift` | möglich für RDS; nutzt Accelerate |
 
 Lizenz ist Apache 2.0: Lizenztext und die passenden Teile der `NOTICE` mitliefern,
 Copyright-Köpfe behalten, geänderte Dateien kennzeichnen.
@@ -140,24 +131,23 @@ RTLBridge installieren, Treiber in den Einstellungen aktivieren, Stick anstecken
 Diagnose ausführen. Parallel das Entitlement klären.
 *Fertig, wenn:* der Verbindungstest grün ist.
 
-**M1 – Gerüst und Spektrum**
-Xcode-Projekt, `RTLTCPSource`, `FileSource`, FFT, Metal-Spektrum und -Wasserfall.
-*Fertig, wenn:* das UKW-Band bei 2,048 MS/s flüssig läuft.
+**M1 – Gerüst und Spektrum** ✅ (Simulation und rtl_tcp; am Gerät noch offen)
+Projekt, rtl_tcp-Client, simulierte Sender, FFT, Metal-Spektrum und -Wasserfall, Oberfläche.
 
-**M2 – UKW hören**
-VFO, Kanalfilter, WFM mit Stereo/RDS, Audioausgabe, Frequenzanzeige, Gain.
-*Fertig, wenn:* ein Sender zehn Minuten ohne Aussetzer spielt.
+**M2 – Hören** ✅ (am Gerät noch offen)
+WFM mit Stereo, NFM, AM, DSB, USB, LSB, CW; Rauschsperre, AGC, Verstärkung, ppm, Bias-T,
+Direct Sampling, Lesezeichen, Bandplan, gespeicherte Einstellungen.
+*Fertig, wenn:* ein echter Sender auf dem iPad zehn Minuten ohne Aussetzer spielt.
 
-**M3 – Direktzugriff, NFM, AM**
-`RTLBridgeSource` mit An-/Abstecken; NFM, AM, Squelch.
+**M3 – Direktzugriff** (braucht Mac, iPad und Entitlement)
+`RTLBridgeSource` mit An- und Abstecken.
 *Fertig, wenn:* Empfang funktioniert, ohne dass RTLBridge geöffnet ist.
 
-**M4 – SSB, CW und Komfort**
-USB/LSB/DSB/CW, AGC, Lesezeichen, Bandplan, ppm-Korrektur, Bias-T (standardmäßig aus),
-Direct Sampling, gespeicherte Einstellungen.
+**M4 – Komfort**
+RDS, feinere Auflösung beim starken Vergrößern (Zoom-FFT), Aufnahme von IQ-Dateien als Quelle.
 
 **M5 – Aufnahme und Hintergrund**
-Audio- und IQ-Aufnahme in die Dateien-App, Wiedergabe über `FileSource`,
+Audio- und IQ-Aufnahme in die Dateien-App, Wiedergabe aus Dateien,
 Weiterlaufen im Hintergrund, Sperrbildschirm-Steuerung.
 
 **M6 – Feinschliff und Verteilung**

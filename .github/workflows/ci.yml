@@ -24,8 +24,13 @@ jobs:
         working-directory: SDRCore
 
   app:
-    name: App (iPad-Simulator)
-    runs-on: macos-26
+    name: App (${{ matrix.runner }})
+    # Die arm64-Macs von GitHub sind zeitweise ausgebucht.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +75,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fotos
+          name: fotos-${{ matrix.runner }}
           path: fotos
           if-no-files-found: ignore
