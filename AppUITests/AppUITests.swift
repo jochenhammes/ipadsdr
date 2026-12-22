@@ -129,4 +129,17 @@ import XCTest
         photo("09-abschnitte")
         XCUIDevice.shared.orientation = .landscapeLeft
     }
+
+    /// Seltene Abstürze beim Starten und Anhalten fallen erst bei Wiederholung auf.
+    func testRestarting() {
+        for _ in 0..<4 {
+            let app = launch()
+            for _ in 0..<3 {
+                start(app)
+                app.buttons["start-stopp"].tap()
+                XCTAssertTrue(app.buttons["empfang-starten"].waitForExistence(timeout: 10))
+            }
+            XCTAssertEqual(app.state, .runningForeground)
+        }
+    }
 }

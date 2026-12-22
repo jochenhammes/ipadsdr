@@ -55,15 +55,22 @@ jobs:
         if: failure()
         run: tail -80 build.log
       - name: Oberfläche testen
-        timeout-minutes: 25
+        timeout-minutes: 35
         run: |
           set -o pipefail
           xcrun simctl boot "$SIMULATOR"
           xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
           xcodebuild test-without-building -project iPadSDR.xcodeproj -scheme iPadSDR \
             -destination "id=$SIMULATOR" -derivedDataPath build -resultBundlePath ergebnis.xcresult \
-            -parallel-testing-enabled NO 2>&1 \
-            | grep --line-buffered -E "error:|Test Case|TEST|Assert|XCT"
+            -parallel-testing-enabled NO -collect-test-diagnostics never 2>&1 \
+            | tee test.log | grep --line-buffered -E "error:|Test Case|TEST|Assert|XCT"
+      - name: Absturzberichte
+        if: failure()
+        run: |
+          tail -150 test.log || true
+          for f in ~/Library/Logs/DiagnosticReports/iPadSDR*; do
+            [ -f "$f" ] && echo "== $f" && head -c 12000 "$f"
+          done || true
       - name: Bildschirmfotos ausgeben
         if: always()
         run: |
