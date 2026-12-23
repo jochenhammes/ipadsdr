@@ -42,6 +42,10 @@ public struct TuningState: Equatable, Codable, Sendable {
     /// Abstimmbereich des Geräts. Wird nicht gespeichert; das nächste kann ein anderes sein.
     public private(set) var limits = TuningState.frequencyLimits
 
+    /// Der Tuner bleibt, wo er ist: beim Abspielen und während einer IQ-Aufnahme.
+    /// Der Kanal läuft dann nur bis an den Rand. Wird nicht gespeichert.
+    public var isCenterFixed = false
+
     private enum CodingKeys: CodingKey { case frequency, center, sampleRate, view, mode, bandwidth }
 
     public init(frequency: Int = 100_300_000, sampleRate: Int = 2_048_000, mode: DemodulationMode = .wfm) {
@@ -100,6 +104,7 @@ public struct TuningState: Equatable, Codable, Sendable {
     /// Setzt den Tuner neben den Kanal: In der Mitte stört der Gleichanteil,
     /// und in Suchrichtung bleibt mehr Platz.
     private mutating func retune(towards direction: Int) {
+        guard !isCenterFixed else { return pullChannelIn() }
         let half = Double(sampleRate) / 2 * TuningState.usableShare
         let band = mode.passband(bandwidth: bandwidth)
         // Bei kleiner Abtastrate passt ein breiter Kanal nur nahe der Mitte.
@@ -107,6 +112,15 @@ public struct TuningState: Equatable, Codable, Sendable {
         let shift = min(sampleRate / 8, max(Int(room), 0)) * direction
         center = min(max(frequency + shift, limits.lowerBound), limits.upperBound)
         clampView()
+    }
+
+    /// Übernimmt den Empfangsbereich einer Aufnahme und hält ihn fest.
+    public mutating func fix(center: Int, sampleRate: Int) {
+        isCenterFixed = true
+        guard (center, sampleRate) != (self.center, self.sampleRate) else { return }
+        (self.center, self.sampleRate) = (center, sampleRate)
+        view = received
+        pullChannelIn()
     }
 
     /// Übernimmt den Abstimmbereich eines Geräts und rückt notfalls hinein.
@@ -143,7 +157,7 @@ public struct TuningState: Equatable, Codable, Sendable {
     // MARK: - Ausschnitt
 
     public mutating func setSampleRate(_ rate: Int) {
-        guard rate != sampleRate else { return }
+        guard rate != sampleRate, !isCenterFixed else { return }
         let wasFull = view.span >= Double(sampleRate)
         sampleRate = rate
         if wasFull { view.span = Double(rate) }
@@ -158,7 +172,7 @@ public struct TuningState: Equatable, Codable, Sendable {
         let half = view.span / 2
         let lower = received.low + half, upper = received.high - half
         let excess = view.center < lower ? view.center - lower : view.center > upper ? view.center - upper : 0
-        if excess != 0 {
+        if excess != 0 && !isCenterFixed {
             center = min(max(center + Int(excess.rounded()), limits.lowerBound), limits.upperBound)
             pullChannelIn()
         }
@@ -171,7 +185,10 @@ public struct TuningState: Equatable, Codable, Sendable {
         let band = mode.passband(bandwidth: bandwidth)
         let low = Double(center) - half - band.lowerBound
         let high = Double(center) + half - band.upperBound
-        guard low <= high else { return }
+        guard low <= high else {
+            if isCenterFixed { frequency = center }     // Kanal breiter als der Empfangsbereich
+            return
+        }
         frequency = max(Int(min(max(Double(frequency), low.rounded(.up)), high.rounded(.down))), limits.lowerBound)
     }
 

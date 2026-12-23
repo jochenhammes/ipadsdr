@@ -63,14 +63,23 @@ import Observation
     @ObservationIgnored private let output: (any AudioOutput)?
     @ObservationIgnored private let makeSource: @Sendable (SourceSettings) -> any IQSource
     private var session: ReceiverSession?
+    private var player: FileSource?
+    /// Ordner der Aufnahmen
+    @ObservationIgnored public let folder: URL
+    public private(set) var recordings: [Recording] = []
+    /// Läuft gerade eine Aufnahme, dann was und wie weit.
+    public private(set) var recording: (content: Recording.Content, progress: WAVWriter.Progress)?
+    /// Warum eine Aufnahme nicht begann oder von selbst endete
+    public var recordingProblem: String?
     @ObservationIgnored private var drag: SpectrumDrag?
     @ObservationIgnored private var saving: Task<Void, Never>?
 
-    public init(store: any SettingsStore, output: (any AudioOutput)?, input: (any AudioInput)? = nil,
+    public init(store: any SettingsStore, output: (any AudioOutput)?, input: (any AudioInput)? = nil, folder: URL = Recording.folder,
                 makeSource: @escaping @Sendable (SourceSettings) -> any IQSource = ReceiverModel.standardSource) {
         self.store = store
         self.output = output
         self.makeSource = makeSource
+        self.folder = folder
         let saved = store.load().flatMap { try? JSONDecoder().decode(SavedState.self, from: $0) } ?? SavedState()
         source = saved.source
         profiles = saved.profiles
@@ -91,6 +100,7 @@ import Observation
         spectrum.setSmoothing(saved.display.smoothing)
         output?.volume = saved.volume
         transmit.receiver = self
+        refreshRecordings()
     }
 
     public nonisolated static func standardSource(_ settings: SourceSettings) -> any IQSource {
@@ -98,6 +108,7 @@ import Observation
         case .simulation: SimulatedSource()
         case .rtlTCP: RTLTCPSource(host: settings.host.trimmingCharacters(in: .whitespaces), port: settings.port)
         case .pluto: PlutoSource(host: settings.plutoHost.trimmingCharacters(in: .whitespaces), port: settings.plutoPort)
+        case .file: FileSource(nil)             // der Ordner ist nur dem Modell bekannt
         }
     }
 
@@ -113,15 +124,24 @@ import Observation
         status = ReceiverStatus()
         spectrum.clear()
         let spectrum = self.spectrum
+        player = nil
+        if source.kind == .file {
+            let url = source.file.map { folder.appending(path: $0) }
+            if let header = url.flatMap(Recording.init)?.header {
+                tuning.fix(center: header.center ?? 0, sampleRate: header.sampleRate)
+            }
+            player = FileSource(url)
+        }
         // Meldungen einer alten Sitzung dürfen die neue nicht stören.
         let id = UUID()
         sessionID = id
-        let new = ReceiverSession(source: makeSource(source), settings: settings, handlers: .init(
+        let new = ReceiverSession(source: player ?? makeSource(source), settings: settings, handlers: .init(
             spectrum: { spectrum.add($0) },
             status: { [weak self] status in
                 Task { @MainActor in
                     guard let self, self.sessionID == id else { return }
                     self.status = status
+                    self.followRecording()
                 }
             },
             failed: { [weak self] error in
@@ -165,6 +185,8 @@ import Observation
 
     private func end(_ new: State) {
         transmit.detach()
+        stopRecording()
+        player = nil
         updateVolume()
         session?.stop()
         session = nil
@@ -178,6 +200,7 @@ import Observation
         guard old != source else { return }
         // Andere Quelle: nicht mit der alten weiterlaufen.
         if isActive || state != .stopped { stop() }
+        tuning.isCenterFixed = false
         if old.kind != source.kind {
             profiles[old.kind.rawValue] = SourceProfile(tuning: tuning, device: device, isCalibrated: hasCalibration)
             let profile = profiles[source.kind.rawValue] ?? SourceProfile(source.kind)
@@ -188,6 +211,73 @@ import Observation
         }
         changed(from: old, to: source)
     }
+
+    // MARK: - Aufnahme
+
+    public func startRecording(_ content: Recording.Content) {
+        guard let session, case .running = state, recording == nil, content == .sound || player == nil else { return }
+        recordingProblem = nil
+        let frequency = content == .spectrum ? tuning.center : tuning.frequency
+        let url = folder.appending(path: Recording.name(content, frequency: frequency, date: Date()))
+        do {
+            try session.startRecording(content, to: url, center: tuning.center, sampleRate: tuning.sampleRate)
+            recording = (content, .init())
+            // Eine Datei hat nur eine Mittenfrequenz und eine Abtastrate.
+            if content == .spectrum { tuning.isCenterFixed = true }
+        } catch CocoaError.fileWriteOutOfSpace {
+            recordingProblem = WAVWriter.Ending.diskFull.message
+        } catch {
+            recordingProblem = WAVWriter.Ending.failed(error.localizedDescription).message
+        }
+    }
+
+    public func stopRecording() {
+        guard recording != nil else { return }
+        session?.stopRecording()
+        recording = nil
+        if player == nil { tuning.isCenterFixed = false }
+        refreshRecordings()
+    }
+
+    private func followRecording() {
+        guard let content = recording?.content, let progress = session?.recording else { return }
+        recording = (content, progress)
+        if let ending = progress.ending {
+            recordingProblem = ending.message
+            stopRecording()
+        }
+    }
+
+    /// Auch aufrufen, wenn die App nach vorn kommt: In der Dateien-App kann sich etwas geändert haben.
+    public func refreshRecordings() { recordings = Recording.all(in: folder) }
+
+    public func delete(_ recording: Recording) {
+        if source.file == recording.name {
+            if source.kind == .file { stop() }
+            source.file = nil
+        }
+        try? FileManager.default.removeItem(at: recording.url)
+        refreshRecordings()
+    }
+
+    /// Spielt eine IQ-Aufnahme ab wie ein Gerät.
+    public func play(_ recording: Recording) {
+        guard recording.content == .spectrum else { return }
+        stop()
+        var new = source
+        (new.kind, new.file) = (.file, recording.name)
+        source = new
+        // Eine andere Aufnahme beginnt auf ihrer Mitte, dieselbe dort, wo man zuletzt war.
+        start()
+    }
+
+    /// Stelle und Länge der laufenden Wiedergabe in Sekunden.
+    public var playback: (time: Double, duration: Double)? {
+        _ = status                          // ändert sich zehnmal je Sekunde
+        return player.map { ($0.time, $0.duration) }
+    }
+
+    public func seek(to time: Double) { player?.time = time }
 
     // MARK: - Senden
 

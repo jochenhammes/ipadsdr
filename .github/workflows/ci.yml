@@ -33,7 +33,7 @@ jobs:
           - gruppe: empfang
             tests: -only-testing:AppUITests/AppUITests/testReceivingBroadcast -only-testing:AppUITests/AppUITests/testPortrait
           - gruppe: betriebsarten
-            tests: -only-testing:AppUITests/AppUITests/testModesAndFrequencyEntry -only-testing:AppUITests/AppUITests/testErrorIsExplained
+            tests: -only-testing:AppUITests/AppUITests/testModesAndFrequencyEntry -only-testing:AppUITests/AppUITests/testErrorIsExplained -only-testing:AppUITests/AppUITests/testRecording
           - gruppe: senden
             tests: -only-testing:AppUITests/AppUITests/testTransmitting -only-testing:AppUITests/AppUITests/testPlutoIsExplained
           - gruppe: neustart

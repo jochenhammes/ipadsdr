@@ -8,6 +8,7 @@ struct SidePanel: View {
                 PanelSection("Quelle", icon: "cable.connector", key: "quelle", isOpen: true) { SourceSection() }
                 PanelSection("Radio", icon: "dial.medium", key: "radio", isOpen: true) { RadioSection() }
                 PanelSection("Senden", icon: "antenna.radiowaves.left.and.right", key: "senden", isOpen: false) { TransmitSection() }
+                PanelSection("Aufnahmen", icon: "record.circle", key: "aufnahmen", isOpen: false) { RecordingSection() }
                 PanelSection("Lesezeichen", icon: "bookmark", key: "lesezeichen", isOpen: true) { BookmarkSection() }
                 PanelSection("Anzeige", icon: "waveform.path.ecg", key: "anzeige", isOpen: false) { DisplaySection() }
                 PanelSection("Bandplan", icon: "chart.bar.xaxis", key: "bandplan", isOpen: false) { BandSection() }
@@ -120,11 +121,17 @@ private struct SourceSection: View {
                 Text("Simulation").tag(SourceKind.simulation)
                 Text("rtl_tcp").tag(SourceKind.rtlTCP)
                 Text("Pluto").tag(SourceKind.pluto)
+                Text("Datei").tag(SourceKind.file)
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("quelle-art")
 
-            if model.source.kind != .simulation {
+            if model.source.kind == .file {
+                if model.source.file == nil {
+                    Text("Wähl unter „Aufnahmen“ eine Aufnahme aus.").font(.caption).foregroundStyle(.secondary)
+                }
+                PlaybackControl()
+            } else if model.source.kind != .simulation {
                 HStack {
                     TextField("Adresse", text: $host)
                         .keyboardType(.URL)
@@ -159,28 +166,7 @@ private struct SourceSection: View {
                     .foregroundStyle(.green)
             }
 
-            Setting("Abtastrate") {
-                Picker("Abtastrate", selection: Binding { model.tuning.sampleRate } set: { model.setSampleRate($0) }) {
-                    ForEach(model.source.kind.sampleRates, id: \.self) { rate in
-                        Text(rate < 1_000_000 ? "\(rate / 1_000) kS/s"
-                            : (Double(rate) / 1e6).formatted(.number.precision(.fractionLength(0...3))) + " MS/s").tag(rate)
-                    }
-                }
-            }
-            GainControl()
-            Setting("Korrektur") {
-                Stepper(model.device.correction.formatted(.number.precision(.fractionLength(0...1))) + " ppm",
-                        value: $model.device.correction, in: -200...200, step: model.source.kind.correctionStep)
-                    .monospacedDigit()
-            }
-            Setting(model.isCalibrated ? "Abgeglichen" : "Nicht abgeglichen") {
-                Button("Abgleichen …") {
-                    truth = ""
-                    isCalibrating = true
-                }
-                .disabled(!model.isActive)
-                .accessibilityIdentifier("abgleichen")
-            }
+            if model.source.kind != .file { deviceOptions }
             if model.source.kind.hasStickOptions { stickOptions }
             if model.status.droppedBytes > 0 {
                 Label("Daten verworfen: \(model.status.droppedBytes / 1_024) KiB", systemImage: "exclamationmark.triangle")
@@ -203,6 +189,34 @@ private struct SourceSection: View {
         }
         .alert("Kein Abgleich", isPresented: $calibrationFailed) {} message: {
             Text("Im eingestellten Kanal ist kein deutlicher Träger, oder die Frequenz passt nicht dazu.")
+        }
+    }
+
+    @ViewBuilder private var deviceOptions: some View {
+        @Bindable var model = model
+        Group {
+            Setting("Abtastrate") {
+                Picker("Abtastrate", selection: Binding { model.tuning.sampleRate } set: { model.setSampleRate($0) }) {
+                    ForEach(model.source.kind.sampleRates, id: \.self) { rate in
+                        Text(rate < 1_000_000 ? "\(rate / 1_000) kS/s"
+                            : (Double(rate) / 1e6).formatted(.number.precision(.fractionLength(0...3))) + " MS/s").tag(rate)
+                    }
+                }
+            }
+            GainControl()
+            Setting("Korrektur") {
+                Stepper(model.device.correction.formatted(.number.precision(.fractionLength(0...1))) + " ppm",
+                        value: $model.device.correction, in: -200...200, step: model.source.kind.correctionStep)
+                    .monospacedDigit()
+            }
+            Setting(model.isCalibrated ? "Abgeglichen" : "Nicht abgeglichen") {
+                Button("Abgleichen …") {
+                    truth = ""
+                    isCalibrating = true
+                }
+                .disabled(!model.isActive)
+                .accessibilityIdentifier("abgleichen")
+            }
         }
     }
 

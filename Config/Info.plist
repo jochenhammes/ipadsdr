@@ -6,6 +6,10 @@
 	<string>Die App verbindet sich mit einem rtl_tcp-Server oder einem ADALM-Pluto in deinem Netz oder am USB-Anschluss.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Die App sendet deine Stimme über den angeschlossenen Pluto, solange du die Sendetaste drückst.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

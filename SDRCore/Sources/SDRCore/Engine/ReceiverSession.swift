@@ -67,6 +67,7 @@ public final class ReceiverSession: Sendable {
     private let handlers: Handlers
     private let state: Mutex<State>
     private let queue: SampleQueue
+    private let recorder = Mutex<(writer: WAVWriter, content: Recording.Content)?>(nil)
     private let control = DispatchQueue(label: "Empfängersteuerung", qos: .userInitiated)
 
     public init(source: any IQSource, settings: ReceiverSettings, handlers: Handlers) {
@@ -80,7 +81,10 @@ public final class ReceiverSession: Sendable {
     public func start() throws(SourceError) -> SourceInfo {
         let device = state.withLock { $0.applied }
         let queue = self.queue
-        let info = try source.start(device, sink: { queue.write($0) }, ended: { [weak self] error in
+        let info = try source.start(device, sink: { [self] in
+            queue.write($0)
+            record($0)
+        }, ended: { [weak self] error in
             guard let self else { return }
             stop()
             handlers.failed(error)
@@ -103,6 +107,59 @@ public final class ReceiverSession: Sendable {
             return s.applied != settings.device
         }
         if deviceChanged { control.async { self.applyDevice() } }
+    }
+
+    // MARK: - Aufnahme
+
+    /// Zeichnet ab jetzt den ganzen Empfangsbereich oder den Ton auf.
+    public func startRecording(_ content: Recording.Content, to url: URL, center: Int, sampleRate: Int) throws {
+        let isNarrow = source.format == .unsigned8
+        let header = content == .sound ? WAVHeader(sampleRate: 48_000, bits: 16)
+            : WAVHeader(sampleRate: sampleRate, bits: isNarrow ? 8 : 16, center: center, start: Date())
+        let writer = try WAVWriter(url, header: header)
+        recorder.withLock { $0 = (writer, content) }
+    }
+
+    /// Fortschritt der laufenden Aufnahme.
+    public var recording: WAVWriter.Progress? { recorder.withLock { $0?.writer.progress } }
+
+    /// Schließt die Datei. Kann kurz dauern.
+    public func stopRecording() {
+        let old = recorder.withLock { current in
+            defer { current = nil }
+            return current
+        }
+        old?.writer.close()
+    }
+
+    private func record(_ samples: UnsafeRawBufferPointer) {
+        guard let writer = recorder.withLock({ $0?.content == .spectrum ? $0?.writer : nil }) else { return }
+        switch source.format {
+        case .unsigned8: writer.write(Data(samples))
+        case .signed16(let fullScale):
+            // Auf volle 16 Bit bringen, sonst wirkt es in anderen Programmen viel zu leise.
+            let factor = Int16(32_768 / fullScale)
+            if factor == 1 { return writer.write(Data(samples)) }
+            var data = Data(count: samples.count)
+            data.withUnsafeMutableBytes { out in
+                for n in stride(from: 0, to: samples.count - 1, by: 2) {
+                    let value = Int16(littleEndian: samples.loadUnaligned(fromByteOffset: n, as: Int16.self))
+                    out.storeBytes(of: (value &* factor).littleEndian, toByteOffset: n, as: Int16.self)
+                }
+            }
+            writer.write(data)
+        }
+    }
+
+    private func record(left: [Float], right: [Float]) {
+        guard let writer = recorder.withLock({ $0?.content == .sound ? $0?.writer : nil }) else { return }
+        var data = Data(capacity: 4 * left.count)
+        for n in left.indices {
+            for value in [left[n], right[n]] {
+                withUnsafeBytes(of: Int16(min(max(value, -1), 1) * 32_767).littleEndian) { data.append(contentsOf: $0) }
+            }
+        }
+        writer.write(data)
     }
 
     public func stop() {
@@ -177,6 +234,7 @@ public final class ReceiverSession: Sendable {
             let ratio = 1 - 0.002 * min(max((fill - target) / target, -1), 1)
             channel.process(input, ratio: ratio) { left, right in
                 audio.write(left: left, right: right)
+                record(left: left, right: right)
             }
 
             sinceStatus += Double(count) / rate

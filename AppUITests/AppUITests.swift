@@ -124,6 +124,24 @@ import XCTest
         photo("15-rade")
     }
 
+    /// Aufnehmen und gleich wieder abspielen.
+    func testRecording() {
+        let app = launch(["-abschnitt-aufnahmen", "1", "-abschnitt-radio", "0", "-abschnitt-lesezeichen", "0"])
+        start(app)
+        waitForSignal(app, atLeast: 25)
+        app.buttons["aufnahme-iq"].tap()
+        XCTAssertTrue(app.staticTexts["aufnahme-stand"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 8)
+        photo("16-aufnahme")
+        app.buttons["aufnahme-beenden"].tap()
+        let play = app.buttons["aufnahme-abspielen"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        play.tap()
+        XCTAssertTrue(app.sliders["wiedergabe-stelle"].waitForExistence(timeout: 20))
+        waitForSignal(app, atLeast: 25)
+        photo("17-wiedergabe")
+    }
+
     func testErrorIsExplained() {
         let app = launch()
         app.segmentedControls["quelle-art"].buttons["rtl_tcp"].tap()

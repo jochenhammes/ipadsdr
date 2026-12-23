@@ -387,7 +387,7 @@ M17 und RADE V1, siehe Abschnitt 12.
 RDS (umgesetzt, gegen `redsea` und dessen Aufnahme eines echten Senders geprüft), feinere Auflösung beim starken Vergrößern (Zoom-FFT), Pluto im WLAN mit 384 kS/s.
 
 **M7 – Aufnahme und Hintergrund**
-Audio- und IQ-Aufnahme in die Dateien-App, Wiedergabe aus Dateien, Empfang im Hintergrund,
+Ton- und IQ-Aufnahme in die Dateien-App und Wiedergabe sind umgesetzt. Offen: Empfang im Hintergrund prüfen,
 Sperrbildschirm-Steuerung. Gesendet wird im Hintergrund nie.
 
 **M8 – Feinschliff**

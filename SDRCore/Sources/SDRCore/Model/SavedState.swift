@@ -2,17 +2,23 @@ import Foundation
 
 public enum SourceKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case simulation, rtlTCP, pluto
+    /// Eine IQ-Aufnahme
+    case file
     public var id: String { rawValue }
 
     public var sampleRates: [Int] { self == .pluto ? Pluto.sampleRates : DeviceSettings.sampleRates }
 
     /// Abstimmbereich, solange das Gerät keinen genannt hat.
     var frequencyLimits: ClosedRange<Int> {
-        self == .pluto ? 70_000_000...6_000_000_000 : TuningState.frequencyLimits
+        switch self {
+        case .pluto: 70_000_000...6_000_000_000
+        case .file: 0...6_000_000_000
+        case .simulation, .rtlTCP: TuningState.frequencyLimits
+        }
     }
 
     /// Digitale AGC, Direct Sampling und Antennenspeisung hat nur der RTL-SDR.
-    public var hasStickOptions: Bool { self != .pluto }
+    public var hasStickOptions: Bool { self == .simulation || self == .rtlTCP }
 
     /// Schrittweite der Frequenzkorrektur in ppm. rtl_tcp kennt nur ganze.
     public var correctionStep: Double { self == .pluto ? 0.1 : 1 }
@@ -44,6 +50,8 @@ public struct SourceSettings: Equatable, Codable, Sendable {
     /// So meldet sich ein Pluto ab Werk am USB.
     public var plutoHost = "192.168.2.1"
     public var plutoPort = IIODClient.defaultPort
+    /// Dateiname der gewählten Aufnahme
+    public var file: String?
 
     public init() {}
 }

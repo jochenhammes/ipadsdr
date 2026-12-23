@@ -8,6 +8,7 @@ und CW, dazu RDS und digitale Sprache in M17 und RADE; mit dem ADALM-PLUTO auch 
 |---|---|
 | **ADALM-PLUTO** | direkt am USB-C-Anschluss (USB-Modus NCM, [PLAN.md 6.1](PLAN.md#61-einmalig-am-pluto-einrichten-am-rechner)) oder im Netz |
 | **rtl_tcp** | [RTLBridge](https://github.com/arvedviehweger/RTL-SDR-USB-iPadOS) auf demselben iPad oder ein Rechner im Netz |
+| **Datei** | IQ-Aufnahmen (WAV) aus dieser App und aus anderen SDR-Programmen |
 | **Simulation** | erfundene Sender und ein Übungssender, ohne Hardware |
 
 > **Stand:** Alles ist gegen Simulationen geprüft, nichts bisher an echten Geräten.
@@ -21,6 +22,12 @@ und CW, dazu RDS und digitale Sprache in M17 und RADE; mit dem ADALM-PLUTO auch 
 
 Nur Empfang. RADE sucht den Sender bis 50 Hz neben der eingestellten Frequenz; „Nachziehen“ gleicht den Rest aus.
 Verschlüsseltes M17 bleibt stumm. In der Simulation senden 433,475 MHz, 433,45 MHz (Nachricht), 14,236 und 7,177 MHz.
+
+## Aufnahmen
+
+Unter „Aufnahmen“ zeichnet die App den ganzen Empfangsbereich (IQ) oder den Ton als WAV auf. IQ-Aufnahmen spielt sie
+wie ein Gerät wieder ab, samt Abstimmen und Betriebsart. Die Dateien liegen in der Dateien-App unter
+*Auf meinem iPad → iPadSDR*. Eine Datei fasst höchstens 4 GB, das sind bei 2,048 MS/s vom RTL-SDR etwa 17 Minuten.
 
 ## Senden
 
@@ -67,6 +74,13 @@ swift run sdrtool safe --pluto 192.168.2.1                # Sender aus und nachl
 swift run sdrtool receive --pluto 192.168.2.1 --frequency 433,5 --mode nfm --seconds 600
 # Sendet einen Ton! Zuerst in einen Abschlusswiderstand.
 swift run sdrtool transmit --pluto 192.168.2.1 --frequency 433,5 --callsign … --seconds 5 --really-transmit
+```
+
+Aufnehmen und auswerten geht auch hier:
+
+```sh
+swift run sdrtool receive --frequency 100,3 --seconds 60 --record aufnahme.wav
+swift run sdrtool receive --file aufnahme.wav --frequency 101,5 --seconds 60 --wav ton.wav
 ```
 
 `sdrtool serve --lan` stellt die Simulation auch dem iPad im selben Netz bereit.

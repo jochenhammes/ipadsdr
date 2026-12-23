@@ -15,7 +15,11 @@ let usage = """
     sdrtool receive [--host 127.0.0.1] [--port 1234 | --simulation | --pluto 192.168.2.1]
                     [--frequency 100,3] [--mode wfm|m17|rade-u|…] [--bandwidth 180000] [--rate 2048000]
                     [--gain auto | dB] [--seconds 5] [--wav ton.wav] [--png wasserfall.png]
-        Empfängt und zeigt Pegel; schreibt auf Wunsch Ton und Wasserfall.
+                    [--record iq.wav]
+        Empfängt und zeigt Pegel; schreibt auf Wunsch Ton, Wasserfall und eine IQ-Aufnahme.
+
+    sdrtool receive --file aufnahme.wav [--frequency …] [--mode …] …
+        Dasselbe aus einer IQ-Aufnahme.
 
     sdrtool safe --pluto 192.168.2.1
         Schaltet den Sender eines Pluto ab und liest nach.
@@ -95,22 +99,27 @@ default:
     let host = pluto ?? option("--host") ?? "127.0.0.1"
     let port = number("--port", pluto == nil ? RTLTCP.defaultPort : IIODClient.defaultPort)
     let simulated = flag("--simulation")
-    let text = option("--frequency") ?? "100,3"
+    let file = option("--file").map { URL(fileURLWithPath: $0) }, recorded = file.flatMap(Recording.init)
+    if let file, recorded?.header.center == nil { fail("\(file.path) ist keine IQ-Aufnahme.") }
+    let text = option("--frequency") ?? recorded?.header.center.map { "\($0) Hz" } ?? "100,3"
     guard let frequency = FrequencyFormat.parse(text) else { fail("Frequenz „\(text)“ nicht verstanden.") }
     guard let mode = DemodulationMode(rawValue: (option("--mode") ?? "wfm").lowercased()) else {
         fail("Betriebsarten: \(DemodulationMode.allCases.map(\.rawValue).joined(separator: ", "))")
     }
     var tuning = TuningState(frequency: frequency, sampleRate: number("--rate", pluto == nil ? 2_048_000 : 3_072_000), mode: mode)
+    if let header = recorded?.header { tuning.fix(center: header.center!, sampleRate: header.sampleRate) }
     tuning.setBandwidth(number("--bandwidth", mode.defaultBandwidth))
     var device = DeviceSettings(center: tuning.center, sampleRate: tuning.sampleRate)
     if let gain = option("--gain"), gain != "auto" {
         guard let value = Double(gain) else { fail("--gain erwartet „auto“ oder dB.") }
         device.gain = .manual(Int((value * 10).rounded()))
     }
-    let seconds = number("--seconds", 5.0), wav = option("--wav"), png = option("--png")
+    let seconds = number("--seconds", 5.0), wav = option("--wav"), png = option("--png"), record = option("--record")
     guard arguments.isEmpty else { fail("Unbekannt: \(arguments.joined(separator: " "))\n\n\(usage)") }
 
-    let source: any IQSource = if simulated {
+    let source: any IQSource = if let file {
+        FileSource(file)
+    } else if simulated {
         SimulatedSource()
     } else if pluto != nil {
         PlutoSource(host: host, port: port)
@@ -128,6 +137,11 @@ default:
         let info = try session.start()
         print("\(info.name), \(FrequencyFormat.short(Double(tuning.frequency))) \(mode.label), Tuner auf "
             + FrequencyFormat.short(Double(tuning.center)))
+        if let record {
+            do {
+                try session.startRecording(.spectrum, to: URL(fileURLWithPath: record), center: tuning.center, sampleRate: tuning.sampleRate)
+            } catch { fail("Aufnahme: \(error.localizedDescription)") }
+        }
     } catch {
         fail(error.message)
     }
@@ -147,6 +161,7 @@ default:
         let wait = start.addingTimeInterval(Double(block + 1) * 0.01).timeIntervalSinceNow
         if wait > 0 { Thread.sleep(forTimeInterval: wait) }
     }
+    session.stopRecording()
     session.stop()
     guard let last = spectrum.current else { fail("Kein Spektrum empfangen.") }
     let snr = SignalMeter.signalToNoise(last, low: tuning.channel.lowerBound, high: tuning.channel.upperBound)

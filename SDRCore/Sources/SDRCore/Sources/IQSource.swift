@@ -84,6 +84,8 @@ public enum SourceError: Error, Equatable, Sendable {
     /// Das Gerät hat einen Befehl abgelehnt.
     case refused(String)
     case transmitterStuck
+    /// Aufnahme fehlt; der Name, soweit eine gewählt war
+    case noRecording(String?)
 
     public var message: String {
         switch self {
@@ -95,6 +97,7 @@ public enum SourceError: Error, Equatable, Sendable {
         case .noPluto(let address): "Kein Pluto unter \(address). Am iPad braucht er den USB-Modus NCM (siehe Anleitung)."
         case .notPluto: "Die Gegenstelle ist kein Pluto."
         case .refused(let what): "Der Pluto hat einen Befehl abgelehnt: \(what)"
+        case .noRecording(let name): name.map { "Die Aufnahme „\($0)“ ist nicht zu lesen." } ?? "Wähl unter „Aufnahmen“ eine IQ-Aufnahme aus."
         case .transmitterStuck: "Der Sender ließ sich nicht abschalten. Zieh den Pluto vom Strom ab!"
         }
     }
