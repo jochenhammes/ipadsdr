@@ -379,6 +379,10 @@ Die Prüfungen aus Abschnitt 9 bestehen gegen den simulierten Pluto. **Noch nie 
 
 *Fertig, wenn:* eine Verbindung in NFM und eine in SSB geklappt hat.
 
+**M5a – Digitale Sprache empfangen** (in Arbeit)
+M17 und RADE V1, siehe Abschnitt 12.
+*Fertig, wenn:* beide Arten von einem fremden Sender zu verstehen sind.
+
 **M6 – Komfort**
 RDS, feinere Auflösung beim starken Vergrößern (Zoom-FFT), Pluto im WLAN mit 384 kS/s.
 
@@ -469,3 +473,58 @@ Apache 2.0.
 - [Tezuka-Firmware](https://github.com/F5OEO/tezuka_fw)
 - [AFuV](https://www.gesetze-im-internet.de/afuv_2005/): Rufzeichen (§ 11), Nebenaussendungen (§ 16),
   Bänder und Leistungen (Anlage 1). Vor M5 im Original nachlesen; ich konnte die Seite von hier nicht öffnen.
+
+## 12. Digitale Sprache empfangen: M17 und RADE
+
+Vorbild ist der Empfänger von `pluto-tx` (`pluto_advanced_rx`): **M17** für UKW, **RADE V1** für Kurzwelle.
+Gesendet wird in beiden Arten vorerst nicht.
+
+### 12.1 Was sich nicht übernehmen lässt
+
+`pluto-tx` verbindet fertige Bausteine von GNU Radio. Am iPad gibt es die nicht, und zwei Lizenzen passen nicht:
+
+| Baustein | Lizenz | Weg in dieser App |
+|---|---|---|
+| `gr-m17`, `libm17` | GPL | **Nicht übernommen.** Eigener Empfänger in Swift nach der M17-Spezifikation; `libm17` dient nur am Rechner als Gegenprobe |
+| Codec2 (Sprache in M17) | LGPL 2.1 | Unveränderte C-Quellen als eigenes, austauschbares Modul `CCodec2` |
+| `rade_c` (RADE V1) | BSD 2 | C-Quellen des Empfängers im Modul `CRADE` |
+| Opus/FARGAN (Sprache in RADE) | BSD 3 | Nur die nötigen C-Quellen, ebenfalls in `CRADE`; `pluto-tx` startet dafür ein eigenes Programm, das verbietet iPadOS |
+
+Die LGPL verlangt, dass jeder die App mit einem veränderten Codec2 neu bauen kann. Mit offenem Quelltext ist das
+erfüllt. Vor einer Veröffentlichung im App Store muss man das neu bewerten.
+
+### 12.2 M17
+
+Die Kette folgt `pluto-tx`: FM-Demodulator → Gleichanteil → RRC-Filter → Symboltakt → Rahmen → Codec2.
+
+1. Kanalfilter 12,5 kHz, Diskriminator, 48 kS/s (10 Werte je Symbol), RRC-Filter mit α = 0,5.
+2. Rahmenanfang aus dem Synchronwort. Die normierte Korrelation liefert zugleich Takt, Hub und Frequenzablage;
+   ein eigener Regelkreis entfällt.
+3. Weiche Entscheidung, Zufallsfolge und Verschachtelung zurück, Viterbi (K = 5), Golay (24,12), CRC.
+4. Rufzeichen, Ziel, CAN, Text und Position aus dem ersten Rahmen; wer später einschaltet, bekommt sie nach
+   sechs Rahmen (240 ms) aus dem LICH.
+5. Sprache mit 3200 und 1600 bit/s. Verschlüsseltes bleibt stumm und wird als solches angezeigt.
+6. Paketmodus: Kurznachrichten (SMS) mit Absender.
+
+### 12.3 RADE
+
+1. Wie SSB abstimmen, dann komplex auf 8 kS/s. Der Empfänger selbst (Suche, OFDM, neuronales Netz) ist `rade_c`.
+2. Er liefert Sprachmerkmale, FARGAN macht daraus Sprache mit 16 kS/s.
+3. Zwei Betriebsarten: **RADE-U** (oberes Seitenband, ab 10 MHz üblich) und **RADE-L** (unteres, darunter).
+   `pluto-tx` kennt nur das obere.
+4. Die Suche reicht nur ± 50 Hz weit. Die App zeigt die gemessene Ablage an und zieht auf Tastendruck nach.
+5. Die Gewichte des Netzes liegen als C-Quelltext vor. Ohne die Daten zur Fehlersuche schrumpfen sie auf ein Viertel.
+
+### 12.4 Gemeinsames
+
+- **Gleichmäßiger Ton:** Beide Decoder liefern Sprache in Stücken (40 und 120 ms) und in den Pausen nichts.
+  Ein Zwischenspeicher macht daraus einen lückenlosen Strom.
+- **Anzeige:** Rufzeichen, Ziel, Text und Gleichlauf unter den Betriebsarten; bei RADE Rauschabstand und Ablage.
+- **Simulation:** je ein Sender für M17 und RADE mit künstlicher Stimme, damit alles ohne Funkgerät prüfbar ist.
+- **Prüfung:** Rahmen Bit für Bit gegen `libm17`, RADE gegen die Programme von `rade_c`; mit Rauschen, Ablage und
+  Taktfehler; alles auf Linux.
+
+### 12.5 Bewusst nicht dabei
+
+Senden in M17 und RADE, RADE V2, das Rufzeichen am Ende einer RADE-Sendung (auch `pluto-tx` liest es nicht aus),
+Entschlüsselung, FreeDV 2020.
