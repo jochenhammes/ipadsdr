@@ -75,3 +75,30 @@ import SDRCore
         }
     }
 }
+
+/// Holt den Ton ab, ohne ihn zu spielen, für UI-Tests: Auf den überlasteten
+/// Rechnern der CI antwortet der Tondienst manchmal 20 Sekunden lang nicht, und
+/// dann beendet Core Audio die App.
+@MainActor final class SilentOutput: AudioOutput {
+
+    var volume = 1.0
+    private var playing: Task<Void, Never>?
+
+    func start(_ ring: AudioRing) throws {
+        stop()
+        playing = Task.detached {
+            var left = [Float](repeating: 0, count: 480), right = left
+            var next = ContinuousClock.now
+            while !Task.isCancelled {
+                ring.read(left: &left, right: &right, count: 480)
+                next += .milliseconds(10)
+                try? await Task.sleep(until: next, clock: .continuous)
+            }
+        }
+    }
+
+    func stop() {
+        playing?.cancel()
+        playing = nil
+    }
+}

@@ -4,13 +4,15 @@ import XCTest
 /// Signalsimulation. Die Bildschirmfotos landen im Testergebnis.
 @MainActor final class AppUITests: XCTestCase {
 
-    private func launch(_ more: [String] = []) -> XCUIApplication {
+    /// Echte Tonausgabe nur, wo es um den Empfang geht; siehe `SilentOutput`.
+    private func launch(_ more: [String] = [], withSound: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = XCUIApplication()
         // Die Startargumente überdecken auch gemerkte Zustände der Oberfläche.
         app.launchArguments = ["-frische-einstellungen", "-seitenleiste", "1", "-abschnitt-quelle", "1",
                                "-abschnitt-radio", "1", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"] + more
+        if !withSound { app.launchArguments.append("-ohne-ton") }
         app.launch()
         return app
     }
@@ -55,7 +57,7 @@ import XCTest
     }
 
     func testReceivingBroadcast() {
-        let app = launch()
+        let app = launch(withSound: true)
         XCTAssertTrue(app.buttons["empfang-starten"].waitForExistence(timeout: 20))
         photo("01-start")
         start(app)

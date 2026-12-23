@@ -11,7 +11,9 @@ struct SDRApp: App {
     private let isTest = ProcessInfo.processInfo.arguments.contains("-frische-einstellungen")
 
     init() {
-        let model = ReceiverModel(store: isTest ? MemoryStore() : DefaultsStore(), output: SpeakerOutput(),
+        let isSilent = ProcessInfo.processInfo.arguments.contains("-ohne-ton")
+        let model = ReceiverModel(store: isTest ? MemoryStore() : DefaultsStore(),
+                                  output: isSilent ? SilentOutput() : SpeakerOutput(),
                                   input: isTest ? ToneInput() : MicrophoneInput())
         // Die Simulatoren der CI zeichnen ohne GPU und kommen sonst nicht nach.
         if isTest { model.display.framesPerSecond = 10 }
