@@ -192,6 +192,12 @@ import XCTest
         app.buttons["not-aus"].tap()
         wait(status, "Bereit")
 
+        // Dasselbe mit der Leertaste einer Tastatur.
+        app.typeKey(" ", modifierFlags: [])
+        wait(status, "SENDET")
+        app.typeKey(" ", modifierFlags: [])
+        wait(status, "Bereit")
+
         // Im Hintergrund wird nicht gesendet, und danach ist die Bereitschaft weg.
         app.buttons["sendetaste"].tap()
         wait(status, "SENDET")

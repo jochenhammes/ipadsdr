@@ -306,7 +306,7 @@ dem Wasserfall erscheint die Sendeleiste:
 ```
 
 Beim Senden: roter Rahmen, Empfang stumm, Abstimmung gesperrt, das Spektrum zeigt das eigene Signal.
-Noch offen: Leertaste als Sendetaste.
+Mit angeschlossener Tastatur ist die Leertaste die Sendetaste; in Textfeldern bleibt sie ein Leerzeichen.
 
 Halbduplex: Beim Senden pausiert der Empfang. Betriebsart und Frequenz kommen vom VFO. Eine
 Erinnerung an das Rufzeichen erscheint spätestens alle zehn Minuten.

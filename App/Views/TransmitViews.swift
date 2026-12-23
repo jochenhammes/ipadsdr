@@ -165,6 +165,16 @@ struct TransmitBar: View {
         .background(.regularMaterial, in: .rect(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).stroke(transmit.isBusy ? .red : .clear, lineWidth: 3) }
         .frame(maxWidth: 760)
+        .background { SpaceBar(action: spaceBar) }
+    }
+
+    /// Wie die Taste am Bildschirm: halten, oder einrastend bei jedem Druck umschalten.
+    private func spaceBar(_ down: Bool) {
+        if transmit.settings.isLatching {
+            if down { transmit.toggle() }
+        } else {
+            down ? transmit.press() : transmit.release()
+        }
     }
 
     private var state: String {
