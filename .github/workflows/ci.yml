@@ -90,10 +90,11 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path ergebnis.xcresult --output-path fotos
           cd fotos && python3 - <<'PY'
-          import json, os
+          import json, os, re
           for test in json.load(open("manifest.json")):
               for a in test["attachments"]:
-                  os.rename(a["exportedFileName"], a["suggestedHumanReadableName"].split("_")[0] + os.path.splitext(a["exportedFileName"])[1])
+                  name = re.sub(r'[":<>|*?/\\\r\n]', "", a["suggestedHumanReadableName"].split("_")[0])
+                  os.rename(a["exportedFileName"], name + os.path.splitext(a["exportedFileName"])[1])
           PY
           # Querformat liegt gedreht vor.
           for f in 0[1-7]-*.png 1*.png; do [ ! -f "$f" ] || sips -r 270 "$f" > /dev/null; done
@@ -109,9 +110,14 @@ jobs:
         timeout-minutes: 6
         run: |
           tail -150 test.log || true
-          for f in ~/Library/Logs/DiagnosticReports/iPadSDR*; do
-            [ -f "$f" ] && echo "== $f" && head -c 12000 "$f"
+          find ~/Library/Logs /Library/Logs -name 'iPadSDR*' -type f 2>/dev/null | while read -r f; do
+            echo "== $f"; head -c 12000 "$f"
           done || true
+          echo "== Meldungen der App"
+          xcrun simctl spawn "$SIMULATOR" log show --last 20m --style compact --predicate \
+            'process == "iPadSDR" AND (messageType == error OR messageType == fault OR eventMessage CONTAINS[c] "abort" OR eventMessage CONTAINS[c] "timeout" OR eventMessage CONTAINS[c] "exception")' \
+            | cut -c1-400 | tail -80 || true
+          echo "== Meldungen des Systems"
           xcrun simctl spawn "$SIMULATOR" log show --last 15m --style compact --predicate \
             'process IN {"SpringBoard", "runningboardd", "ReportCrash"} AND eventMessage CONTAINS "ipadsdr"' \
             | grep -iE 'terminat|watchdog|exited|crash|timed|exhaust' | cut -c1-400 | tail -60 || true

@@ -62,7 +62,7 @@ struct TransmitSection: View {
             } else if let denial = transmit.denial {
                 Label(denial.message, systemImage: "nosign").foregroundStyle(.orange)
             } else {
-                Label("Sendet auf \(FrequencyFormat.short(Double(transmit.frequency)))", systemImage: "checkmark.circle")
+                Label("Sendefrequenz \(FrequencyFormat.short(Double(transmit.frequency)))", systemImage: "checkmark.circle")
                     .foregroundStyle(.green)
             }
         }

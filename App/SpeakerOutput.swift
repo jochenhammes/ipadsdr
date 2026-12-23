@@ -8,8 +8,10 @@ import SDRCore
     private var source: AVAudioSourceNode?
     private var observers: [any NSObjectProtocol] = []
 
+    /// Die Engine wird erst mit dem Empfang angefasst: Ihr Mischer verbindet
+    /// sich mit dem Tondienst von iPadOS, und darauf darf der Start der App nicht warten.
     var volume = 1.0 {
-        didSet { engine.mainMixerNode.outputVolume = Float(volume) }
+        didSet { if source != nil { engine.mainMixerNode.outputVolume = Float(volume) } }
     }
 
     func start(_ ring: AudioRing) throws {
