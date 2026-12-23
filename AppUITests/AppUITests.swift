@@ -104,6 +104,25 @@ import XCTest
         photo("06-usb")
     }
 
+    func testDigitalVoice() {
+        let app = launch()
+        start(app)
+        app.buttons["modus-m17"].tap()
+        enter("433,475", app)
+        let source = app.descendants(matching: .any)["m17-von"]
+        XCTAssertTrue(source.waitForExistence(timeout: 40))
+        XCTAssertTrue(app.staticTexts["m17-text"].waitForExistence(timeout: 20))
+        app.buttons["pegel-auto"].tap()
+        Thread.sleep(forTimeInterval: 4)
+        photo("14-m17")
+        XCTAssertFalse(app.switches["rauschsperre"].exists)
+
+        app.buttons["modus-rade-u"].tap()
+        enter("14,236", app)
+        XCTAssertTrue(app.buttons["rade-nachziehen"].waitForExistence(timeout: 60))
+        photo("15-rade")
+    }
+
     func testErrorIsExplained() {
         let app = launch()
         app.segmentedControls["quelle-art"].buttons["rtl_tcp"].tap()

@@ -320,9 +320,13 @@ private struct RadioSection: View {
                     ForEach(choices, id: \.self) { Text(FrequencyFormat.short(Double($0))).tag($0) }
                 }
             }
-            Toggle("Rauschsperre", isOn: $model.isSquelchOn)
-                .accessibilityIdentifier("rauschsperre")
-            if model.isSquelchOn {
+            if mode.isDigital {
+                DigitalInfo(channel: model.status.channel) { model.followSender() }
+            } else {
+                Toggle("Rauschsperre", isOn: $model.isSquelchOn)
+                    .accessibilityIdentifier("rauschsperre")
+            }
+            if model.isSquelchOn && !mode.isDigital {
                 LabeledSlider(title: "Schwelle", text: "\(Int(model.squelchLevel)) dBFS",
                               value: Binding { model.squelchLevel } set: { model.squelchLevel = $0.rounded() },
                               range: -100...0)

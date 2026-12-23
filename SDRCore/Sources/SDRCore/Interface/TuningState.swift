@@ -135,7 +135,7 @@ public struct TuningState: Equatable, Codable, Sendable {
     /// Zieht eine Kante des Kanals auf `hertz`.
     public mutating func dragEdge(to hertz: Double) {
         let distance = abs(hertz - Double(frequency))
-        let width = mode == .usb || mode == .lsb ? distance : 2 * distance
+        let width = mode.isUpperSideband || mode.isLowerSideband ? distance : 2 * distance
         let step = mode.bandwidthRange.lowerBound < 1_000 ? 10.0 : 100.0
         setBandwidth((width / step).rounded() * step)
     }

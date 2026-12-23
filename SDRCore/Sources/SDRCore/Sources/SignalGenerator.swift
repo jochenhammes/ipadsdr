@@ -11,8 +11,35 @@ public struct VirtualStation: Sendable {
         /// Ein Eintrag je Punktlänge, siehe `morse(_:)`.
         case keyed([Bool])
         case carrier
+        /// Frequenzhub in Hz
+        case shifted(Waveform)
+        /// Zeiger im Basisband
+        case phasor(Waveform, upper: Bool)
 
         public static func morse(_ text: String) -> Program { .keyed(Morse.pattern(text)) }
+    }
+
+    /// Ein festes Stück Signal, das sich mit Pausen wiederholt.
+    public struct Waveform: Sendable {
+        static let rate = 48_000.0
+        let i: [Float]
+        let q: [Float]
+        let period: Double
+
+        init(i: [Float], q: [Float] = [], pause: Double) {
+            self.i = i
+            self.q = q
+            period = Double(i.count) / Self.rate + pause
+        }
+
+        /// nil in der Pause.
+        fileprivate func value(at t: Double) -> (Double, Double)? {
+            let x = t.truncatingRemainder(dividingBy: period) * Self.rate
+            let n = Int(x), share = x - Double(n)
+            guard n + 1 < i.count else { return nil }
+            func between(_ v: [Float]) -> Double { Double(v[n]) + share * Double(v[n + 1] - v[n]) }
+            return (between(i), q.isEmpty ? 0 : between(q))
+        }
     }
 
     public var frequency: Double
@@ -181,6 +208,12 @@ public struct SignalGenerator: Sendable {
             return (0, pattern[Int(t / 0.06) % pattern.count] ? 1 : 0, 0)
         case .carrier:
             return (0, 1, 0)
+        case .shifted(let wave):
+            return wave.value(at: t).map { ($0.0, 1, 0) } ?? (0, 0, 0)
+        case .phasor(let wave, let upper):
+            guard let (i, q) = wave.value(at: t) else { return (0, 0, 0) }
+            let turn = atan2(q, i) / (2 * .pi)
+            return (0, (i * i + q * q).squareRoot(), upper ? turn : -turn)
         }
     }
 
@@ -209,8 +242,48 @@ public struct SignalGenerator: Sendable {
             .init(frequency: 14.025e6, level: -34, program: .morse("TEST DE IPAD SDR ")),
             .init(frequency: 14.200e6, level: -28, program: .sideband(upper: true)),
             .init(frequency: 14.100e6, level: -42, program: .carrier),
+            .init(frequency: 433.475e6, level: -28, program: .m17Voice),
+            .init(frequency: 433.450e6, level: -32, program: .m17Message("Gruß aus der Simulation, 73!")),
+            .init(frequency: 14.236e6, level: -26, program: .rade(upper: true)),
+            .init(frequency: 7.177e6, level: -28, program: .rade(upper: false)),
         ]
         return list
+    }()
+}
+
+extension VirtualStation.Program {
+
+    /// Künstliche Stimme in M17, samt Begleittext.
+    public static let m17Voice: Self = {
+        let setup = M17LinkSetup(source: "DL0ABC", destination: "@ALL", type: 5, meta: [0x11] + Array("Simulation".utf8))!
+        return .shifted(.init(i: M17Encoder.deviation(M17Encoder.voice(setup, SimulatedSpeech.codec2)), pause: 2))
+    }()
+
+    public static func m17Message(_ text: String) -> Self {
+        let setup = M17LinkSetup(source: "DL0ABC", destination: "@ALL", type: 2)!
+        return .shifted(.init(i: M17Encoder.deviation(M17Encoder.message(setup, text)), pause: 4))
+    }
+
+    /// Künstliche Stimme in RADE V1.
+    public static func rade(upper: Bool) -> Self { .phasor(radeWave, upper: upper) }
+
+    private static let radeWave: VirtualStation.Waveform = {
+        // 2 kS/s → 48 kS/s; danach wieder an die richtige Stelle im Band.
+        let factor = 24, samples = SimulatedSpeech.rade.map { Float(Int8(bitPattern: $0)) / 127 }
+        let filter = FIRDecimator(taps: FilterDesign.lowpass(passband: 800, stopband: 1_200, rate: 48_000).map { $0 * Float(factor) },
+                                  factor: 1)
+        func raise(_ part: Int) -> [Float] {
+            var wide = [Float](repeating: 0, count: samples.count / 2 * factor), out: [Float] = []
+            for n in 0..<samples.count / 2 { wide[n * factor] = samples[2 * n + part] }
+            filter.process(wide, into: &out)
+            return out
+        }
+        var wave = IQBuffer()
+        wave.i = raise(0)
+        wave.q = raise(1)
+        var carrier = Oscillator(frequency: 1_475, rate: 48_000)
+        carrier.mix(&wave)
+        return .init(i: wave.i, q: wave.q, pause: 2)
     }()
 }
 

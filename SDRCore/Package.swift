@@ -5,6 +5,9 @@ import PackageDescription
 // langsam. Das Flag ist erlaubt, weil das Paket lokal eingebunden wird.
 let optimized: [SwiftSetting] = [.unsafeFlags(["-O"], .when(configuration: .debug))]
 
+// Fremder C-Code: ebenfalls immer optimiert, und seine Warnungen sind nicht unsere.
+let foreign: [CSetting] = [.unsafeFlags(["-O2", "-w"])]
+
 let package = Package(
     name: "SDRCore",
     platforms: [.iOS("26.0"), .macOS("15.0")],
@@ -13,9 +16,16 @@ let package = Package(
         .executable(name: "sdrtool", targets: ["sdrtool"]),
     ],
     targets: [
-        .target(name: "SDRCore", swiftSettings: optimized),
+        .target(name: "SDRCore", dependencies: ["CCodec2", "CRADE"], swiftSettings: optimized),
+        .target(name: "CCodec2", exclude: ["COPYING", "HERKUNFT.md"],
+                cSettings: foreign + [.define("GIT_HASH", to: "\"e39d3f90b64a\""), .headerSearchPath("codec2")]),
+        .target(name: "CRADE", exclude: ["HERKUNFT.md", "rade/LICENSE", "opus/COPYING"],
+                cSettings: foreign + [
+                    .define("HAVE_CONFIG_H"), .headerSearchPath("rade"), .headerSearchPath("opus"),
+                    .headerSearchPath("opus/dnn"), .headerSearchPath("opus/celt"), .headerSearchPath("opus/include"),
+                ]),
         .target(name: "SDRSimulation", dependencies: ["SDRCore"], swiftSettings: optimized),
         .executableTarget(name: "sdrtool", dependencies: ["SDRCore", "SDRSimulation"]),
-        .testTarget(name: "SDRCoreTests", dependencies: ["SDRCore", "SDRSimulation"]),
+        .testTarget(name: "SDRCoreTests", dependencies: ["SDRCore", "SDRSimulation", "CCodec2", "CRADE"]),
     ]
 )

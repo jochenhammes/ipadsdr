@@ -264,6 +264,12 @@ import Observation
     public func tune(to frequency: Int) { retune { $0.tune(to: frequency) } }
     public func tune(near hertz: Double) { retune { $0.tune(near: hertz, step: step) } }
     public func stepFrequency(by count: Int) { retune { $0.step(by: count, step: step) } }
+    /// Stellt die Frequenz auf den empfangenen RADE-Sender nach. Der Empfänger gleicht
+    /// zwar selbst aus, sucht aber nur bis ±50 Hz.
+    public func followSender() {
+        guard let rade = status.channel.rade, rade.isSynced else { return }
+        tune(to: tuning.frequency + Int(rade.offset.rounded()))
+    }
     public func setMode(_ mode: DemodulationMode) { retune { $0.setMode(mode) } }
     public func setBandwidth(_ hertz: Double) { retune { $0.setBandwidth(hertz) } }
     public func setSampleRate(_ rate: Int) { retune { $0.setSampleRate(rate) } }

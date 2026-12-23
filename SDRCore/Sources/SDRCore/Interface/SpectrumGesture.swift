@@ -11,8 +11,8 @@ public enum SpectrumTarget: Equatable, Sendable {
         // Bei schmalen Kanälen sollen die Kanten die Mitte nicht verdecken.
         let inside = min(reach, (high - low) / 4)
         // Die Trägerkante eines Seitenbands ist die Abstimmung, nicht die Breite.
-        if tuning.mode != .usb, x >= low - reach, x <= low + inside { return .channelEdge }
-        if tuning.mode != .lsb, x <= high + reach, x >= high - inside { return .channelEdge }
+        if !tuning.mode.isUpperSideband, x >= low - reach, x <= low + inside { return .channelEdge }
+        if !tuning.mode.isLowerSideband, x <= high + reach, x >= high - inside { return .channelEdge }
         let slack = max(0, reach - (high - low) / 2)
         return x >= low - slack && x <= high + slack ? .channel : .background
     }

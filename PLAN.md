@@ -379,7 +379,7 @@ Die Prüfungen aus Abschnitt 9 bestehen gegen den simulierten Pluto. **Noch nie 
 
 *Fertig, wenn:* eine Verbindung in NFM und eine in SSB geklappt hat.
 
-**M5a – Digitale Sprache empfangen** (in Arbeit)
+**M5a – Digitale Sprache empfangen** (umgesetzt, am echten Funk noch nicht geprüft)
 M17 und RADE V1, siehe Abschnitt 12.
 *Fertig, wenn:* beide Arten von einem fremden Sender zu verstehen sind.
 
@@ -497,7 +497,7 @@ erfüllt. Vor einer Veröffentlichung im App Store muss man das neu bewerten.
 
 Die Kette folgt `pluto-tx`: FM-Demodulator → Gleichanteil → RRC-Filter → Symboltakt → Rahmen → Codec2.
 
-1. Kanalfilter 12,5 kHz, Diskriminator, 48 kS/s (10 Werte je Symbol), RRC-Filter mit α = 0,5.
+1. Kanalfilter 10 kHz, Diskriminator, 48 kS/s (10 Werte je Symbol), RRC-Filter mit α = 0,5.
 2. Rahmenanfang aus dem Synchronwort. Die normierte Korrelation liefert zugleich Takt, Hub und Frequenzablage;
    ein eigener Regelkreis entfällt.
 3. Weiche Entscheidung, Zufallsfolge und Verschachtelung zurück, Viterbi (K = 5), Golay (24,12), CRC.
@@ -523,6 +523,15 @@ Die Kette folgt `pluto-tx`: FM-Demodulator → Gleichanteil → RRC-Filter → S
 - **Simulation:** je ein Sender für M17 und RADE mit künstlicher Stimme, damit alles ohne Funkgerät prüfbar ist.
 - **Prüfung:** Rahmen Bit für Bit gegen `libm17`, RADE gegen die Programme von `rade_c`; mit Rauschen, Ablage und
   Taktfehler; alles auf Linux.
+
+**Ergebnis der Prüfung**
+
+| | |
+|---|---|
+| M17-Rahmen | Symbol für Symbol gleich mit `libm17`, Sprache und Kurznachricht |
+| M17 bei Rauschen | verständlich bis etwa 6 dB Rauschabstand in 9 kHz |
+| RADE | 5 Minuten echte Kurzwellenaufnahme aus `rade_c`: dieselben 2616 Rahmen wie das Original |
+| Rechenzeit RADE | rund 5 ms je 120 ms Signal am Linux-Rechner |
 
 ### 12.5 Bewusst nicht dabei
 

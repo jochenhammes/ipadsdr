@@ -13,7 +13,7 @@ let usage = """
         Simulierter ADALM-Pluto; --error ist der Fehler seines Oszillators in ppm.
 
     sdrtool receive [--host 127.0.0.1] [--port 1234 | --simulation | --pluto 192.168.2.1]
-                    [--frequency 100,3] [--mode wfm] [--bandwidth 180000] [--rate 2048000]
+                    [--frequency 100,3] [--mode wfm|m17|rade-u|…] [--bandwidth 180000] [--rate 2048000]
                     [--gain auto | dB] [--seconds 5] [--wav ton.wav] [--png wasserfall.png]
         Empfängt und zeigt Pegel; schreibt auf Wunsch Ton und Wasserfall.
 
@@ -117,13 +117,13 @@ default:
     } else {
         RTLTCPSource(host: host, port: port)
     }
-    let spectrum = SpectrumStore()
+    let spectrum = SpectrumStore(), log = DigitalLog()
     let session = ReceiverSession(
         source: source,
         settings: ReceiverSettings(device: device, frequency: tuning.frequency,
                                    channel: ChannelSettings(mode: tuning.mode, bandwidth: tuning.bandwidth),
                                    fftSize: 4096),
-        handlers: .init(spectrum: { spectrum.add($0) }, failed: { fail($0.message) }))
+        handlers: .init(spectrum: { spectrum.add($0) }, status: { log.note($0.channel) }, failed: { fail($0.message) }))
     do {
         let info = try session.start()
         print("\(info.name), \(FrequencyFormat.short(Double(tuning.frequency))) \(mode.label), Tuner auf "

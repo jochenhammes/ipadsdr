@@ -84,7 +84,7 @@ struct FrequencyDisplay: View {
 
             Button { showsEntry = true } label: {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.tuning.mode.label).font(.caption.bold())
+                    Text(model.tuning.mode.label).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
                     Image(systemName: "keyboard").font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(width: 40, height: 44)
@@ -181,6 +181,12 @@ struct SignalMeterView: View {
             HStack(spacing: 8) {
                 if status.channel.isStereo {
                     Text("STEREO").foregroundStyle(.red)
+                }
+                if let m17 = status.channel.m17, m17.isReceiving {
+                    Text(m17.source.isEmpty ? "M17" : m17.source).lineLimit(1).foregroundStyle(.green)
+                }
+                if status.channel.rade?.isSynced == true {
+                    Text("RADE").foregroundStyle(.green)
                 }
                 if status.channel.isSquelched {
                     Text("STUMM").foregroundStyle(.orange)

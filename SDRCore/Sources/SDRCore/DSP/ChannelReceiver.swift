@@ -6,6 +6,9 @@ public struct ChannelStatus: Equatable, Sendable {
     public var level = -120.0
     public var isSquelched = false
     public var isStereo = false
+    /// Nur in der jeweiligen Betriebsart
+    public var m17: M17Status?
+    public var rade: RADEStatus?
 
     public init() {}
 }
@@ -14,7 +17,7 @@ public struct ChannelStatus: Equatable, Sendable {
 /// Demodulieren, Umsetzen auf die Audiorate.
 ///
 ///     Abtastrate ─ Mischer ─ ÷D1 ─► ~250 kS/s ─ WFM: Kanalfilter, FM, Stereo
-///                                      └─ ÷D2 ─► ~50 kS/s ─ Kanalfilter ─ NFM/AM/SSB/CW
+///                                      └─ ÷D2 ─► ~50 kS/s ─ Kanalfilter ─ NFM/AM/SSB/CW/M17/RADE
 final class ChannelReceiver {
 
     static let audioRate = 48_000.0
@@ -36,6 +39,8 @@ final class ChannelReceiver {
     private var differenceFilter: FIRDecimator?
     private var stereo: StereoDecoder?
     private var resampler: AudioResampler!
+    private var m17: M17Receiver?
+    private var rade: (receiver: RADEReceiver, resampler: AudioResampler)?
 
     // Zustand der Demodulation
     private var lastI: Float = 0
@@ -53,6 +58,7 @@ final class ChannelReceiver {
     private var a = IQBuffer(), b = IQBuffer()
     private var baseband: [Float] = []
     private var difference: [Float] = []
+    private var modem: [[Float]] = [[], []]
     private var audio: [[Float]] = [[], []]
     private var output: [[Float]] = [[], []]
 
@@ -83,6 +89,14 @@ final class ChannelReceiver {
         moments = nil
         smoothedPower = nil
         carrierLevel = 0
+        buildDigital()
+    }
+
+    private func buildDigital() {
+        m17 = settings.mode == .m17 ? M17Receiver(rate: channelRate) : nil
+        rade = settings.mode.isRADE ? (RADEReceiver(), AudioResampler(inputRate: channelRate, outputRate: RADEReceiver.modemRate, channels: 2)) : nil
+        status.m17 = m17?.status
+        status.rade = rade?.receiver.status
     }
 
     private func build() {
@@ -109,7 +123,7 @@ final class ChannelReceiver {
         decimate(to: 240_000, keeping: wide ? bandwidth / 2 : 20_000)
         if !wide { decimate(to: 48_000, keeping: 15_000) }
 
-        let factor = wide || mode == .nfm ? 1 : max(Int(rate / max(2.5 * bandwidth, 12_000)), 1)
+        let factor = wide || mode == .nfm || mode == .m17 ? 1 : max(Int(rate / max(2.5 * bandwidth, 12_000)), 1)
         let transition = wide ? 30_000 : max(0.2 * bandwidth, 100)
         channelFilter = ComplexDecimator(
             taps: FilterDesign.lowpass(passband: bandwidth / 2, stopband: bandwidth / 2 + transition,
@@ -135,6 +149,9 @@ final class ChannelReceiver {
             sumFilter = FIRDecimator(taps: FilterDesign.bandpass(350...3_300, transition: 100, rate: channelRate,
                                                                  attenuation: 50), factor: 1)
         }
+        buildDigital()
+        if m17 != nil { audioRate = M17Receiver.speechRate }
+        if rade != nil { audioRate = RADEReceiver.speechRate }
         resampler = AudioResampler(inputRate: audioRate, outputRate: ChannelReceiver.audioRate,
                                    channels: wide ? 2 : 1)
         audio = Array(repeating: [], count: wide ? 2 : 1)
@@ -165,9 +182,15 @@ final class ChannelReceiver {
         case .nfm: narrowFM()
         case .am: amplitude()
         case .dsb, .usb, .lsb, .cw: product()
+        case .m17: digitalFM()
+        case .radeUpper, .radeLower: digitalSideband()
         }
         applyGate(to: audio[0].count)
         resampler.process(audio, ratio: ratio, into: &output)
+        if settings.mode.isDigital {
+            // Etwas Luft: Die Sprachdecoder steuern voll aus.
+            for n in output[0].indices { output[0][n] = min(max(output[0][n] * 0.8, -1), 1) }
+        }
         emit(output[0], output[output.count - 1])
     }
 
@@ -179,7 +202,7 @@ final class ChannelReceiver {
         let smooth = smoothedPower.map { $0 + alpha * (power - $0) } ?? power
         smoothedPower = smooth
         status.level = 10 * log10(max(smooth, 1e-12))
-        if let threshold = settings.squelch {
+        if let threshold = settings.squelch, !settings.mode.isDigital {
             // 2 dB Hysterese gegen Flattern an der Schwelle.
             let limit = status.isSquelched ? threshold : threshold - 2
             status.isSquelched = status.level < limit
@@ -297,6 +320,28 @@ final class ChannelReceiver {
             carrierLevel += alpha * (magnitude - carrierLevel)
             audio[0][n] = min(max(magnitude / max(carrierLevel, 1e-6) - 1, -1.2), 1.2) * 0.6
         }
+        status.isStereo = false
+    }
+
+    private func digitalFM() {
+        guard let m17 else { return }
+        discriminate(deviation: M17.deviation)
+        m17.process(baseband, seconds: Double(b.count) / channelRate, into: &audio[0])
+        status.m17 = m17.status
+        status.isStereo = false
+    }
+
+    private func digitalSideband() {
+        guard let rade else { return }
+        carrier.mix(&b)
+        // Im unteren Seitenband steht das Spektrum auf dem Kopf.
+        let isMirrored = settings.mode == .radeLower
+        if isMirrored { for n in 0..<b.count { b.q[n] = -b.q[n] } }
+        rade.resampler.process([Array(b.i[0..<b.count]), Array(b.q[0..<b.count])], ratio: 1, into: &modem)
+        rade.receiver.process(i: modem[0], q: modem[1], seconds: Double(b.count) / channelRate, into: &audio[0])
+        var new = rade.receiver.status
+        if isMirrored { new.offset = -new.offset }
+        status.rade = new
         status.isStereo = false
     }
 

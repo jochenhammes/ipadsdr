@@ -2,7 +2,7 @@
 
 SDR-App für iPads mit M-Chip, in der Bedienung an SDR++ angelehnt:
 Spektrum, Wasserfall, verschiebbarer Kanal, WFM (Stereo), NFM, AM, DSB, USB, LSB
-und CW; mit dem ADALM-PLUTO auch Senden in SSB und NFM. Der Name ist ein Arbeitstitel. Fahrplan: [PLAN.md](PLAN.md).
+und CW, dazu digitale Sprache in M17 und RADE; mit dem ADALM-PLUTO auch Senden in SSB und NFM. Der Name ist ein Arbeitstitel. Fahrplan: [PLAN.md](PLAN.md).
 
 | Quelle | |
 |---|---|
@@ -11,6 +11,16 @@ und CW; mit dem ADALM-PLUTO auch Senden in SSB und NFM. Der Name ist ein Arbeits
 | **Simulation** | erfundene Sender und ein Übungssender, ohne Hardware |
 
 > **Stand:** Alles ist gegen Simulationen geprüft, nichts bisher an echten Geräten.
+
+## Digitale Sprache
+
+| Betriebsart | wo üblich | Anzeige |
+|---|---|---|
+| **M17** | 2 m und 70 cm, z. B. 433,475 MHz | Rufzeichen, Ziel, Text, Standort, Kurznachrichten |
+| **RADE-U**, **RADE-L** (FreeDV RADE V1) | Kurzwelle, z. B. 14,236 MHz im oberen, unter 10 MHz im unteren Seitenband | Rauschabstand, Frequenzablage |
+
+Nur Empfang. RADE sucht den Sender bis 50 Hz neben der eingestellten Frequenz; „Nachziehen“ gleicht den Rest aus.
+Verschlüsseltes M17 bleibt stumm. In der Simulation senden 433,475 MHz, 433,45 MHz (Nachricht), 14,236 und 7,177 MHz.
 
 ## Senden
 
@@ -27,6 +37,7 @@ Abschlusswiderstand, die Reihenfolge steht in [PLAN.md](PLAN.md#7-meilensteine) 
 | Ordner | Inhalt | läuft auf |
 |---|---|---|
 | `SDRCore/Sources/SDRCore` | Signalverarbeitung, Geräte, Sendekette, Abstimmregeln, App-Modell | Linux, macOS, iPadOS |
+| `SDRCore/Sources/CCodec2`, `CRADE` | fremder C-Code für die Sprache in M17 und RADE, Herkunft jeweils in `HERKUNFT.md` | überall |
 | `SDRCore/Sources/SDRSimulation` | simulierter rtl_tcp-Server und simulierter Pluto | Linux, macOS |
 | `SDRCore/Sources/sdrtool` | Kommandozeilenwerkzeug | Linux, macOS |
 | `App` | SwiftUI-Oberfläche, Metal-Grafik, Ton und Mikrofon | iPadOS 26 |
@@ -34,7 +45,7 @@ Abschlusswiderstand, die Reihenfolge steht in [PLAN.md](PLAN.md#7-meilensteine) 
 | `AppUITests` | Bedienung der App im Simulator | Xcode |
 
 Alles, was nicht Bildschirm oder Lautsprecher ist, liegt in `SDRCore` und wird
-unter Linux getestet. Fremde Pakete gibt es nicht.
+unter Linux getestet. Pakete werden keine nachgeladen.
 
 ## Unter Linux
 
@@ -79,4 +90,5 @@ iPad-Simulator. Die Bildschirmfotos hängen als `fotos-…` am Lauf.
 ## Lizenz
 
 [Apache License 2.0](LICENSE). Teile der Sendekette stammen aus
-[pluto-tx](https://github.com/jochenhammes/pluto-tx), von dessen Urheber dafür freigegeben ([NOTICE](NOTICE)).
+[pluto-tx](https://github.com/jochenhammes/pluto-tx), von dessen Urheber dafür freigegeben.
+Codec 2 steht unter der LGPL 2.1, `rade_c` und Opus unter BSD-Lizenzen; Einzelheiten in [NOTICE](NOTICE).

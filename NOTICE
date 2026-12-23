@@ -5,3 +5,12 @@ Die Sendekette (Sprachaufbereitung, CTCSS/DCS, Bandgrenzen, Abschaltlogik) folgt
 Verfahren und Zahlenwerten dem Projekt pluto-tx (https://github.com/jochenhammes/pluto-tx).
 Dessen Urheber Jochen Hammes hat die hier verwendeten Teile für dieses Projekt unter der
 Apache License 2.0 freigegeben. pluto-tx selbst steht weiter unter der GPLv3.
+
+Fremder Code in eigenen Modulen, jeweils mit seinem Lizenztext:
+
+- SDRCore/Sources/CCodec2: Codec 2 (https://github.com/drowe67/codec2), GNU LGPL 2.1,
+  unverändert. Copyright David Rowe und andere.
+- SDRCore/Sources/CRADE/rade: rade_c (https://github.com/freedv/rade_c), BSD 2-Clause.
+- SDRCore/Sources/CRADE/opus: Teile von Opus 1.6.1 (https://opus-codec.org), BSD 3-Clause.
+
+Der M17-Empfänger ist nach der öffentlichen Spezifikation (https://spec.m17project.org) neu geschrieben.
