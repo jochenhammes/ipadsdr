@@ -176,10 +176,22 @@ import XCTest
         app.buttons["sendetaste"].tap()
         wait(status, "SENDET")
         XCUIDevice.shared.press(.home)
+        // Auf den Rechnern der CI geht der Tastendruck manchmal verloren.
+        if !isInBackground(app) { XCUIDevice.shared.press(.home) }
+        XCTAssertTrue(isInBackground(app), "Die App ging nicht in den Hintergrund.")
         Thread.sleep(forTimeInterval: 2)
         app.activate()
         XCTAssertTrue(app.buttons["sendetaste"].waitForNonExistence(timeout: 10))
         photo("12-nach-hintergrund")
+    }
+
+    private func isInBackground(_ app: XCUIApplication) -> Bool {
+        let end = Date().addingTimeInterval(10)
+        while Date() < end {
+            if app.state == .runningBackground || app.state == .runningBackgroundSuspended { return true }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return false
     }
 
     private func wait(_ element: XCUIElement, _ label: String) {

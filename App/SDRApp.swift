@@ -5,7 +5,6 @@ import SwiftUI
 struct SDRApp: App {
 
     @State private var model: ReceiverModel
-    @Environment(\.scenePhase) private var scenePhase
 
     /// UI-Tests beginnen immer mit den Vorgaben und lassen keine Spuren.
     private let isTest = ProcessInfo.processInfo.arguments.contains("-frische-einstellungen")
@@ -27,10 +26,14 @@ struct SDRApp: App {
                 .preferredColorScheme(.dark)
                 // XCTest wartet vor jeder Bedienung auf das Ende aller Animationen.
                 .transaction { if isTest { $0.animation = nil } }
-                .onChange(of: scenePhase) { _, phase in
-                    guard phase != .active else { return }
+                // Nicht über `scenePhase`: Das reagiert erst beim nächsten Neuzeichnen,
+                // und ein Sender soll darauf nicht warten.
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                     model.save()
-                    stopTransmitting(completely: phase == .background)
+                    stopTransmitting(completely: false)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                    stopTransmitting(completely: true)
                 }
                 .onChange(of: model.isActive, initial: true) { _, active in
                     UIApplication.shared.isIdleTimerDisabled = active
@@ -60,7 +63,7 @@ struct SDRApp: App {
         }
     }
 
-    /// Gesendet wird nur, solange die App vorn ist. `.inactive` kommt auch beim
+    /// Gesendet wird nur, solange die App vorn ist. Inaktiv wird sie auch beim
     /// Kontrollzentrum und bei der Frage nach dem Mikrofon; dann bleibt die
     /// Sendebereitschaft bestehen.
     private func stopTransmitting(completely: Bool) {
