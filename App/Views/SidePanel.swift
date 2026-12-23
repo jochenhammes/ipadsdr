@@ -118,7 +118,7 @@ private struct SourceSection: View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 8) {
             Picker("Quelle", selection: $model.source.kind) {
-                Text("Simulation").tag(SourceKind.simulation)
+                Text("Demo").tag(SourceKind.simulation)
                 Text("rtl_tcp").tag(SourceKind.rtlTCP)
                 Text("Pluto").tag(SourceKind.pluto)
                 Text("Datei").tag(SourceKind.file)
@@ -163,6 +163,8 @@ private struct SourceSection: View {
             if case .running(let info) = model.state {
                 Label(info.name, systemImage: "checkmark.circle.fill")
                     .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .foregroundStyle(.green)
             }
 

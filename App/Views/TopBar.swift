@@ -196,6 +196,7 @@ struct SignalMeterView: View {
                 }
                 Text("SNR \(Int(status.signalToNoise.rounded())) dB")
                     .monospacedDigit()
+                    .fixedSize()
                     .foregroundStyle(.secondary)
             }
             .font(.caption.bold())
@@ -212,7 +213,7 @@ struct SignalMeterView: View {
             .frame(height: 6)
             .animation(.linear(duration: 0.1), value: status.signalToNoise)
         }
-        .frame(width: 170)
+        .frame(width: 200)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Signal")
         .accessibilityValue("\(Int(status.signalToNoise.rounded())) Dezibel" + (status.channel.isStereo ? ", Stereo" : ""))
