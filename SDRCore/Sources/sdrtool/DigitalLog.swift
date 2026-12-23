@@ -16,6 +16,11 @@ final class DigitalLog: @unchecked Sendable {
         } else if let rade = channel.rade {
             text = rade.isSynced ? "RADE: Gleichlauf" : "RADE: Suche"
         }
+        if let rds = channel.rds, let id = rds.identification {
+            text = "RDS \(String(id, radix: 16, uppercase: true)) \(rds.name)"
+            if !rds.programType.isEmpty { text += " (\(rds.programType))" }
+            if !rds.text.isEmpty { text += ": \(rds.text)" }
+        }
         guard text != last else { return }
         if last.hasPrefix("RADE: G"), let rade = channel.rade {
             print(String(format: "RADE: zuletzt %.0f dB, Ablage %.0f Hz", rade.snr, rade.offset))

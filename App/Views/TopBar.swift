@@ -182,6 +182,9 @@ struct SignalMeterView: View {
                 if status.channel.isStereo {
                     Text("STEREO").foregroundStyle(.red)
                 }
+                if let rds = status.channel.rds, !rds.name.isEmpty {
+                    Text(rds.name).lineLimit(1).foregroundStyle(.green)
+                }
                 if let m17 = status.channel.m17, m17.isReceiving {
                     Text(m17.source.isEmpty ? "M17" : m17.source).lineLimit(1).foregroundStyle(.green)
                 }

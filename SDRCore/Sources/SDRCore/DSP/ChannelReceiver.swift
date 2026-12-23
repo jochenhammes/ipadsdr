@@ -7,6 +7,7 @@ public struct ChannelStatus: Equatable, Sendable {
     public var isSquelched = false
     public var isStereo = false
     /// Nur in der jeweiligen Betriebsart
+    public var rds: RDSStatus?
     public var m17: M17Status?
     public var rade: RADEStatus?
 
@@ -38,6 +39,7 @@ final class ChannelReceiver {
     private var sumFilter: FIRDecimator?
     private var differenceFilter: FIRDecimator?
     private var stereo: StereoDecoder?
+    private var rds: RDSReceiver?
     private var resampler: AudioResampler!
     private var m17: M17Receiver?
     private var rade: (receiver: RADEReceiver, resampler: AudioResampler)?
@@ -85,6 +87,8 @@ final class ChannelReceiver {
     /// Nach einem Frequenzwechsel: Messwerte des alten Senders vergessen.
     func retuned() {
         stereo = settings.mode == .wfm ? StereoDecoder(rate: channelRate) : nil
+        rds = settings.mode == .wfm ? RDSReceiver(rate: channelRate) : nil
+        status.rds = rds?.status
         separation = 0
         moments = nil
         smoothedPower = nil
@@ -136,6 +140,7 @@ final class ChannelReceiver {
         sumFilter = nil
         differenceFilter = nil
         stereo = nil
+        rds = nil
         var audioRate = channelRate
         if wide {
             let factor = Int(channelRate / 48_000)
@@ -143,12 +148,14 @@ final class ChannelReceiver {
             sumFilter = FIRDecimator(taps: taps, factor: factor)
             differenceFilter = FIRDecimator(taps: taps, factor: factor)
             stereo = StereoDecoder(rate: channelRate)
+            rds = RDSReceiver(rate: channelRate)
             audioRate = channelRate / Double(factor)
         } else if mode == .nfm {
             // Unten sperrt das Filter CTCSS und DCS.
             sumFilter = FIRDecimator(taps: FilterDesign.bandpass(350...3_300, transition: 100, rate: channelRate,
                                                                  attenuation: 50), factor: 1)
         }
+        status.rds = rds?.status
         buildDigital()
         if m17 != nil { audioRate = M17Receiver.speechRate }
         if rade != nil { audioRate = RADEReceiver.speechRate }
@@ -267,6 +274,8 @@ final class ChannelReceiver {
     private func wideFM() {
         discriminate(deviation: 75_000)
         guard let stereo, let sumFilter, let differenceFilter else { return }
+        rds?.process(baseband)
+        status.rds = rds?.status
         stereo.process(baseband, into: &difference)
         sumFilter.process(baseband, into: &audio[0])
         differenceFilter.process(difference, into: &audio[1])

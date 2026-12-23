@@ -264,6 +264,9 @@ import Observation
     public func tune(to frequency: Int) { retune { $0.tune(to: frequency) } }
     public func tune(near hertz: Double) { retune { $0.tune(near: hertz, step: step) } }
     public func stepFrequency(by count: Int) { retune { $0.step(by: count, step: step) } }
+    /// Name des Senders, soweit er ihn mitschickt.
+    public var stationName: String { status.channel.rds?.name ?? status.channel.m17?.source ?? "" }
+
     /// Stellt die Frequenz auf den empfangenen RADE-Sender nach. Der Empfänger gleicht
     /// zwar selbst aus, sucht aber nur bis ±50 Hz.
     public func followSender() {

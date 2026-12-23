@@ -91,3 +91,26 @@ struct DigitalInfo: View {
         }
     }
 }
+
+/// Name und Radiotext eines UKW-Senders.
+struct RadioDataInfo: View {
+
+    let rds: RDSStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Setting("Sender") { Text(rds.name.isEmpty ? "…" : rds.name).bold() }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("rds-name")
+            if !rds.programType.isEmpty { Setting("Art") { Text(rds.programType) } }
+            if !rds.text.isEmpty {
+                Text(rds.text)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(Theme.field, in: .rect(cornerRadius: 8))
+                    .textSelection(.enabled)
+            }
+        }
+    }
+}

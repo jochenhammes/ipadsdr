@@ -333,6 +333,7 @@ private struct RadioSection: View {
                 Setting("Pegel jetzt") { Text("\(Int(model.status.channel.level)) dBFS").monospacedDigit() }
             }
             if mode == .wfm {
+                if let rds = model.status.channel.rds, rds.identification != nil { RadioDataInfo(rds: rds) }
                 Toggle("Stereo", isOn: $model.stereo)
                 Setting("De-Emphasis") {
                     Picker("De-Emphasis", selection: $model.deemphasis) {
@@ -388,7 +389,7 @@ private struct BookmarkSection: View {
                     .foregroundStyle(.secondary)
             }
             Button("Aktuelle Frequenz merken", systemImage: "plus") {
-                name = ""
+                name = model.stationName
                 isNaming = true
             }
             .frame(minHeight: 36)

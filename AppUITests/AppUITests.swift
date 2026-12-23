@@ -64,6 +64,7 @@ import XCTest
         waitForSignal(app, atLeast: 25)
         XCTAssertTrue(app.buttons["pegel-auto"].isEnabled)
         app.buttons["pegel-auto"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["rds-name"].waitForExistence(timeout: 40))
         Thread.sleep(forTimeInterval: 6)
         photo("02-ukw")
         XCTAssertEqual(frequency(app), "100,3 MHz")

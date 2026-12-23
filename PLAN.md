@@ -384,7 +384,7 @@ M17 und RADE V1, siehe Abschnitt 12.
 *Fertig, wenn:* beide Arten von einem fremden Sender zu verstehen sind.
 
 **M6 – Komfort**
-RDS, feinere Auflösung beim starken Vergrößern (Zoom-FFT), Pluto im WLAN mit 384 kS/s.
+RDS (umgesetzt, gegen `redsea` und dessen Aufnahme eines echten Senders geprüft), feinere Auflösung beim starken Vergrößern (Zoom-FFT), Pluto im WLAN mit 384 kS/s.
 
 **M7 – Aufnahme und Hintergrund**
 Audio- und IQ-Aufnahme in die Dateien-App, Wiedergabe aus Dateien, Empfang im Hintergrund,

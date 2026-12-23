@@ -2,7 +2,7 @@
 
 SDR-App für iPads mit M-Chip, in der Bedienung an SDR++ angelehnt:
 Spektrum, Wasserfall, verschiebbarer Kanal, WFM (Stereo), NFM, AM, DSB, USB, LSB
-und CW, dazu digitale Sprache in M17 und RADE; mit dem ADALM-PLUTO auch Senden in SSB und NFM. Der Name ist ein Arbeitstitel. Fahrplan: [PLAN.md](PLAN.md).
+und CW, dazu RDS und digitale Sprache in M17 und RADE; mit dem ADALM-PLUTO auch Senden in SSB und NFM. Der Name ist ein Arbeitstitel. Fahrplan: [PLAN.md](PLAN.md).
 
 | Quelle | |
 |---|---|

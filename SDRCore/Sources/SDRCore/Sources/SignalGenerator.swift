@@ -3,7 +3,7 @@ import Foundation
 /// Ein erfundener Sender.
 public struct VirtualStation: Sendable {
     public enum Program: Sendable {
-        case wideFM(melody: Int)
+        case wideFM(melody: Int, rds: RadioData? = nil)
         case stereoTones(left: Double, right: Double)
         case narrowFM(tone: Double, on: Double, off: Double)
         case airband(on: Double, off: Double)
@@ -39,6 +39,23 @@ public struct VirtualStation: Sendable {
             guard n + 1 < i.count else { return nil }
             func between(_ v: [Float]) -> Double { Double(v[n]) + share * Double(v[n + 1] - v[n]) }
             return (between(i), q.isEmpty ? 0 : between(q))
+        }
+    }
+
+    /// Was ein UKW-Sender über sich mitteilt.
+    public struct RadioData: Sendable {
+        let envelope: [Float]
+
+        public init(identification: UInt16, programType: Int, name: String, text: String) {
+            envelope = RDSEncoder.envelope(RDSEncoder.bits(identification: identification, programType: programType,
+                                                          name: name, text: text))
+        }
+
+        fileprivate func value(at t: Double) -> Double {
+            let x = t * RDS.bitRate * 16
+            let n = Int(x), share = Float(x - Double(n))
+            let from = envelope[n % envelope.count], to = envelope[(n + 1) % envelope.count]
+            return Double(from + share * (to - from))
         }
     }
 
@@ -173,7 +190,7 @@ public struct SignalGenerator: Sendable {
         switch program {
         case .stereoTones(let left, let right):
             return (stereo(left > 0 ? tone(left) : 0, right > 0 ? tone(right) : 0), 1, 0)
-        case .wideFM(let melody):
+        case .wideFM(let melody, let rds):
             // Fünftonleiter; links die Melodie, rechts eine Begleitung.
             let scale = [0, 2, 4, 7, 9, 12, 14, 16]
             let beat = Int(t * 4)
@@ -186,7 +203,8 @@ public struct SignalGenerator: Sendable {
             let f = note(beat, 2)
             let lead = decay * (0.7 * tone(f) + 0.2 * tone(2 * f) + 0.1 * tone(3 * f))
             let bass = 0.6 * tone(note(beat / 4, 0.5)) + 0.25 * tone(note(beat / 4, 1))
-            return (stereo(0.8 * lead + 0.2 * bass, 0.3 * lead + 0.7 * bass), 1, 0)
+            let data = rds.map { 4_000 * $0.value(at: t) * tone(RDS.carrier) } ?? 0
+            return (stereo(0.8 * lead + 0.2 * bass, 0.3 * lead + 0.7 * bass) + data, 1, 0)
         case .narrowFM(let f, let on, let off):
             return active(on, off) ? (2_500 * 0.7 * tone(f) * (0.6 + 0.4 * tone(3)), 1, 0) : (0, 0, 0)
         case .airband(let on, let off):
@@ -225,8 +243,16 @@ public struct SignalGenerator: Sendable {
             (98.6, -20), (99.4, -38), (100.3, -14), (100.9, -33), (101.5, -24), (103.2, -17), (104.6, -28),
             (106.1, -21), (107.4, -35),
         ]
+        let names = [
+            ("ALPHA", 1), ("BRAVO", 10), ("CHARLIE", 11), ("DELTA", 24), ("ECHO FM", 12), ("FOXTROTT", 10), ("GOLF", 4),
+            ("HOTEL", 25), ("INDIA", 7), ("JULIETT", 14), ("KILO", 9), ("LIMA", 27), ("MIKE", 15), ("NOVEMBER", 2),
+            ("OSCAR", 23), ("PAPA", 28),
+        ]
         for (n, station) in broadcast.enumerated() {
-            list.append(.init(frequency: station.0 * 1e6, level: station.1, program: .wideFM(melody: n)))
+            let name = names[n]
+            let data = VirtualStation.RadioData(identification: 0xD300 + UInt16(n), programType: name.1, name: name.0,
+                                                text: "Sie hören \(name.0) aus der Simulation")
+            list.append(.init(frequency: station.0 * 1e6, level: station.1, program: .wideFM(melody: n, rds: data)))
         }
         list += [
             .init(frequency: 118.300e6, level: -24, program: .airband(on: 4, off: 3)),
