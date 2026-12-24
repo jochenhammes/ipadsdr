@@ -28,20 +28,16 @@ jobs:
     name: Simulator (${{ matrix.gruppe }})
     strategy:
       fail-fast: false
+      # Mehr arm64-Macs auf einmal teilt GitHub oft nicht zu; der Auftrag verfällt dann.
+      max-parallel: 2
       matrix:
         include:
           - gruppe: empfang
-            tests: -only-testing:AppUITests/AppUITests/testReceivingBroadcast -only-testing:AppUITests/AppUITests/testPortrait
-          - gruppe: betriebsarten
-            tests: -only-testing:AppUITests/AppUITests/testModesAndFrequencyEntry -only-testing:AppUITests/AppUITests/testErrorIsExplained -only-testing:AppUITests/AppUITests/testRecording
+            tests: -only-testing:AppUITests/AppUITests/testReceivingBroadcast -only-testing:AppUITests/AppUITests/testPortrait -only-testing:AppUITests/AppUITests/testModesAndFrequencyEntry -only-testing:AppUITests/AppUITests/testErrorIsExplained
           - gruppe: senden
-            tests: -only-testing:AppUITests/AppUITests/testTransmitting -only-testing:AppUITests/AppUITests/testPlutoIsExplained
-          - gruppe: netz
-            tests: -only-testing:AppUITests/AppUITests/testNetworkPluto
-          - gruppe: neustart
-            tests: -only-testing:AppUITests/AppUITests/testRestarting
+            tests: -only-testing:AppUITests/AppUITests/testTransmitting -only-testing:AppUITests/AppUITests/testPlutoIsExplained -only-testing:AppUITests/AppUITests/testNetworkPluto
           - gruppe: digital
-            tests: -only-testing:AppUITests/AppUITests/testDigitalVoice
+            tests: -only-testing:AppUITests/AppUITests/testDigitalVoice -only-testing:AppUITests/AppUITests/testRecording -only-testing:AppUITests/AppUITests/testRestarting
     # arm64: Die Intel-Macs froren mit dem Simulator wiederholt minutenlang ein.
     runs-on: macos-26
     timeout-minutes: 45
