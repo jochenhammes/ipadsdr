@@ -208,6 +208,7 @@ import XCTest
         wait(status, "SENDET")
         Thread.sleep(forTimeInterval: 4)
         photo("11-sendet")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'stockt'")).firstMatch.exists)
         app.buttons["not-aus"].tap()
         wait(status, "Bereit")
 
@@ -239,9 +240,11 @@ import XCTest
         return false
     }
 
+    /// Reichlich Zeit: Eine einzige Abfrage dauert auf den Rechnern der CI bis zu zehn
+    /// Sekunden. Wie schnell der Sender schaltet, prüfen die Tests des Kerns.
     private func wait(_ element: XCUIElement, _ label: String) {
         let done = expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
-        wait(for: [done], timeout: 10)
+        wait(for: [done], timeout: 40)
     }
 
     func testPlutoIsExplained() {

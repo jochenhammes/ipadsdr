@@ -39,7 +39,9 @@ jobs:
           - gruppe: netz
             tests: -only-testing:AppUITests/AppUITests/testNetworkPluto
           - gruppe: neustart
-            tests: -only-testing:AppUITests/AppUITests/testRestarting -only-testing:AppUITests/AppUITests/testDigitalVoice
+            tests: -only-testing:AppUITests/AppUITests/testRestarting
+          - gruppe: digital
+            tests: -only-testing:AppUITests/AppUITests/testDigitalVoice
     # Intel, weil die arm64-Macs von GitHub (macos-26) zeitweise ausgebucht sind.
     runs-on: macos-26-intel
     timeout-minutes: 45

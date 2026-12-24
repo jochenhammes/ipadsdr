@@ -201,7 +201,12 @@ struct TransmitBar: View {
     private var detail: String {
         if let problem = transmit.problem { return problem }
         if let denial = transmit.denial { return denial.message }
-        if transmit.status.gaps > 0 { return "Das Netz stockt: \(transmit.status.gaps) Lücken in der Sendung" }
+        // Der Übungssender hat keine Leitung, die stocken könnte.
+        let gaps = model.source.kind == .simulation || !transmit.isBusy ? 0 : transmit.status.gaps
+        if gaps > 0 {
+            let line = model.source.isRemotePluto ? "Das Netz" : "Die Verbindung"
+            return "\(line) stockt: \(gaps) \(gaps == 1 ? "Lücke" : "Lücken") in der Sendung"
+        }
         return "\(FrequencyFormat.short(Double(transmit.frequency))) · \(model.tuning.mode.label) · \(transmit.power.formatted()) dB"
             + (model.source.kind == .simulation ? " · nur Übung" : "")
     }
