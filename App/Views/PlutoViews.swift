@@ -6,7 +6,6 @@ struct PlutoPicker: View {
 
     @Environment(ReceiverModel.self) private var model
     @State private var edited: PlutoAddress?
-    @State private var isNew = false
 
     var body: some View {
         @Bindable var model = model
@@ -18,7 +17,7 @@ struct PlutoPicker: View {
                         ForEach(model.source.plutos) { Text($0.label).tag(PlutoAddress.ID?.some($0.id)) }
                     }
                     .pickerStyle(.inline)
-                    Button("Pluto im Netz …", systemImage: "plus") { edit(PlutoAddress(host: ""), isNew: true) }
+                    Button("Pluto im Netz …", systemImage: "plus") { edited = PlutoAddress(host: "") }
                 } label: {
                     Label(model.source.networkPluto?.label ?? "Am USB-Anschluss",
                           systemImage: model.source.isRemotePluto ? "network" : "cable.connector")
@@ -36,18 +35,13 @@ struct PlutoPicker: View {
                         .truncationMode(.middle)
                         .accessibilityIdentifier("pluto-adresse")
                     Spacer()
-                    Button("Bearbeiten …") { edit(pluto, isNew: false) }
+                    Button("Bearbeiten …") { edited = pluto }
                         .font(.caption)
                         .accessibilityIdentifier("pluto-bearbeiten")
                 }
             }
         }
-        .sheet(item: $edited) { PlutoEditor(pluto: $0, isNew: isNew) }
-    }
-
-    private func edit(_ pluto: PlutoAddress, isNew: Bool) {
-        self.isNew = isNew
-        edited = pluto
+        .sheet(item: $edited) { PlutoEditor(pluto: $0) }
     }
 }
 
@@ -55,10 +49,10 @@ struct PlutoPicker: View {
 private struct PlutoEditor: View {
 
     let pluto: PlutoAddress
-    let isNew: Bool
 
     @Environment(ReceiverModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var isHostFocused: Bool
     @State private var name = ""
     @State private var host = ""
     @State private var port = ""
@@ -73,6 +67,7 @@ private struct PlutoEditor: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($isHostFocused)
                         .accessibilityIdentifier("pluto-host")
                     TextField("Port", text: $port, prompt: Text(verbatim: "\(IIODClient.defaultPort)"))
                         .keyboardType(.numberPad)
@@ -128,11 +123,14 @@ private struct PlutoEditor: View {
         .onAppear {
             (name, host) = (pluto.name, pluto.host)
             port = pluto.port == IIODClient.defaultPort ? "" : String(pluto.port)
+            isHostFocused = isNew
         }
         .onChange(of: host) { forget() }
         .onChange(of: port) { forget() }
         .onDisappear { check?.cancel() }
     }
+
+    private var isNew: Bool { !model.source.plutos.contains { $0.id == pluto.id } }
 
     /// Was in den Feldern steht, sofern es eine Adresse ergibt. Ein Port im Adressfeld geht vor.
     private var entered: PlutoAddress? {

@@ -258,6 +258,17 @@ import XCTest
         photo("13-pluto")
     }
 
+    /// Solange ein Formular noch einfährt, geht das Antippen ins Leere.
+    private func type(_ text: String, into field: XCUIElement) {
+        let hasFocus = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<4 {
+            let focused = expectation(for: hasFocus, evaluatedWith: field)
+            if XCTWaiter().wait(for: [focused], timeout: 5) == .completed { break }
+            field.tap()
+        }
+        field.typeText(text)
+    }
+
     /// Ein Pluto im Netz: eintragen, prüfen, empfangen, senden. Er läuft hier im Test
     /// und zeichnet auf, was aus der Antenne käme.
     func testNetworkPluto() throws {
@@ -270,10 +281,9 @@ import XCTest
         app.buttons["Pluto im Netz …"].tap()
         let host = app.textFields["pluto-host"]
         XCTAssertTrue(host.waitForExistence(timeout: 10))
-        host.tap()
-        host.typeText("localhost:\(pluto.port)")
-        app.textFields["pluto-name"].tap()
-        app.textFields["pluto-name"].typeText("Dachboden")
+        type("localhost:\(pluto.port)", into: host)
+        type("Dachboden", into: app.textFields["pluto-name"])
+        XCTAssertFalse(app.buttons["pluto-entfernen"].exists)
         app.buttons["pluto-pruefen"].tap()
         let result = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Firmware v0.39'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 20))
