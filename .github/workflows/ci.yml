@@ -42,8 +42,8 @@ jobs:
             tests: -only-testing:AppUITests/AppUITests/testRestarting
           - gruppe: digital
             tests: -only-testing:AppUITests/AppUITests/testDigitalVoice
-    # Intel, weil die arm64-Macs von GitHub (macos-26) zeitweise ausgebucht sind.
-    runs-on: macos-26-intel
+    # arm64: Die Intel-Macs froren mit dem Simulator wiederholt minutenlang ein.
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
