@@ -104,7 +104,7 @@ einen simulierten Pluto.
 ## CI
 
 Jeder Push testet den Kern unter Linux, baut die App in Xcode 26 und bedient sie im
-iPad-Simulator. Die Bildschirmfotos hängen als `fotos-…` am Lauf.
+iPad-Simulator. Die Bildschirmfotos hängen als `fotos` am Lauf.
 
 ## Auf dem iPad
 

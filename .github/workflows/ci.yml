@@ -25,19 +25,8 @@ jobs:
       - run: sh Pluto/waechter-test.sh
 
   app:
-    name: Simulator (${{ matrix.gruppe }})
-    strategy:
-      fail-fast: false
-      # Mehr arm64-Macs auf einmal teilt GitHub oft nicht zu; der Auftrag verfällt dann.
-      max-parallel: 2
-      matrix:
-        include:
-          - gruppe: empfang
-            tests: -only-testing:AppUITests/AppUITests/testReceivingBroadcast -only-testing:AppUITests/AppUITests/testPortrait -only-testing:AppUITests/AppUITests/testModesAndFrequencyEntry -only-testing:AppUITests/AppUITests/testErrorIsExplained
-          - gruppe: senden
-            tests: -only-testing:AppUITests/AppUITests/testTransmitting -only-testing:AppUITests/AppUITests/testPlutoIsExplained -only-testing:AppUITests/AppUITests/testNetworkPluto
-          - gruppe: digital
-            tests: -only-testing:AppUITests/AppUITests/testDigitalVoice -only-testing:AppUITests/AppUITests/testRecording -only-testing:AppUITests/AppUITests/testRestarting
+    # Ein einziger Auftrag: Mehrere Macs zugleich teilt GitHub oft nicht zu.
+    name: Simulator
     # arm64: Die Intel-Macs froren mit dem Simulator wiederholt minutenlang ein.
     # macOS 15: Von macos-26 teilt GitHub oft keinen zu, und der Auftrag verfällt.
     runs-on: macos-15
@@ -71,7 +60,7 @@ jobs:
         if: failure()
         run: tail -80 build.log
       - name: Oberfläche testen
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: |
           set -o pipefail
           xcrun simctl boot "$SIMULATOR"
@@ -88,7 +77,7 @@ jobs:
             rm -rf ergebnis.xcresult
             xcodebuild test-without-building -project iPadSDR.xcodeproj -scheme iPadSDR \
               -destination "id=$SIMULATOR" -derivedDataPath build -resultBundlePath ergebnis.xcresult \
-              -parallel-testing-enabled NO ${{ matrix.tests }} -collect-test-diagnostics never 2>&1 \
+              -parallel-testing-enabled NO -collect-test-diagnostics never 2>&1 \
               | tee test.log | grep --line-buffered -E "error:|Test Case|TEST|Assert|XCT|encountered"
           }
           # Ein zweiter Versuch nur, wenn der Simulator nicht bereit war und noch gar kein Test lief.
@@ -113,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fotos-${{ matrix.gruppe }}
+          name: fotos
           path: fotos
           if-no-files-found: ignore
       - name: Absturzberichte
