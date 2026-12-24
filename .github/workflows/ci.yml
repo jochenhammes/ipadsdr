@@ -77,6 +77,14 @@ jobs:
           set -o pipefail
           xcrun simctl boot "$SIMULATOR"
           xcrun simctl bootstatus "$SIMULATOR" -b > /dev/null
+          # Schreibt mit, was den Rechner auslastet und wo der Hauptthread der App steht.
+          (while sleep 40; do
+            echo "== $(date +%T) $(sysctl -n vm.loadavg) $(sysctl -n vm.swapusage)"
+            ps -Ao pcpu,comm -r | sed 's|/.*/||' | sed -n 2,7p
+            pid=$(pgrep -x iPadSDR | tail -1) && sample "$pid" 1 20 -mayDie 2>/dev/null | grep -A32 'com.apple.main-thread' | cut -c1-150 || true
+          done > last.log 2>&1) &
+          mitschrift=$!
+          trap 'kill $mitschrift || true' EXIT
           bedienen() {
             rm -rf ergebnis.xcresult
             xcodebuild test-without-building -project iPadSDR.xcodeproj -scheme iPadSDR \
@@ -114,6 +122,8 @@ jobs:
         timeout-minutes: 6
         run: |
           tail -150 test.log || true
+          echo "== Mitschrift"
+          tail -400 last.log || true
           find ~/Library/Logs /Library/Logs -name 'iPadSDR*' -type f 2>/dev/null | while read -r f; do
             echo "== $f"; head -c 12000 "$f"
           done || true
