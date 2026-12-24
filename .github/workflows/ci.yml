@@ -39,7 +39,10 @@ jobs:
           - gruppe: digital
             tests: -only-testing:AppUITests/AppUITests/testDigitalVoice -only-testing:AppUITests/AppUITests/testRecording -only-testing:AppUITests/AppUITests/testRestarting
     # arm64: Die Intel-Macs froren mit dem Simulator wiederholt minutenlang ein.
-    runs-on: macos-26
+    # macOS 15: Von macos-26 teilt GitHub oft keinen zu, und der Auftrag verfällt.
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
