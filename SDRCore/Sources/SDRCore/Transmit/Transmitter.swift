@@ -47,6 +47,8 @@ public struct TransmitStatus: Equatable, Sendable {
     public var elapsed = 0.0
     /// Spitze der aufbereiteten Sprache, 0 … 1.
     public var peak = 0.0
+    /// So oft kam ein Block zu spät, und die Sendung hatte eine Lücke.
+    public var gaps = 0
     /// Wie die letzte Sendung endete.
     public var outcome: TransmitOutcome?
     /// Steigt mit jeder Meldung; so fallen überholte auf.
@@ -78,7 +80,7 @@ public final class Transmitter: Sendable {
     }
 
     /// Mikrofon mit 48 kS/s. Der Schreiber füllt es auch vor der Sendung.
-    public let microphone = AudioRing(capacity: 9_600, target: 2_400)
+    public let microphone: AudioRing
 
     private let port: any TransmitPort
     private let handlers: Handlers
@@ -94,6 +96,8 @@ public final class Transmitter: Sendable {
     public init(port: any TransmitPort, handlers: Handlers) {
         self.port = port
         self.handlers = handlers
+        // Ein Block wird auf einmal entnommen, dazu 40 ms für die Schwankungen des Mikrofons.
+        microphone = AudioRing(capacity: 19_200, target: 48 * port.blockLength + 1_920)
     }
 
     public var isBusy: Bool { current.withLock { $0 != nil } }
@@ -148,6 +152,7 @@ public final class Transmitter: Sendable {
             var voice: VoiceSettings
             var toneBurst = false
             var peak = 0.0
+            var gaps = 0
             var isFinished = false
         }
 
@@ -172,7 +177,7 @@ public final class Transmitter: Sendable {
             let elapsed = elapsed
             return state.withLock { s in
                 var status = TransmitStatus()
-                (status.phase, status.peak, status.outcome) = (s.phase, s.peak, s.outcome)
+                (status.phase, status.peak, status.gaps, status.outcome) = (s.phase, s.peak, s.gaps, s.outcome)
                 status.elapsed = elapsed
                 return status
             }
@@ -233,11 +238,13 @@ public final class Transmitter: Sendable {
 
     private func send(_ run: Run) throws(Interruption) {
         let rate = port.sampleRate, request = run.request
-        let samples = rate / 100                    // 10 ms
+        let samples = rate / 1_000 * port.blockLength
         let chain = TransmitChain(sampleRate: rate, modulation: request.modulation, voice: request.voice)
         let spectrum = SpectrumAnalyzer(size: 8_192, rate: Double(rate), framesPerSecond: 20)
-        var voice = [Float](repeating: 0, count: 480)
+        var voice = [Float](repeating: 0, count: 48 * port.blockLength)
         var unused = voice
+        /// Bis dahin reicht, was das Gerät schon hat.
+        var supplied: ContinuousClock.Instant?
         var baseband = IQBuffer()
         var block: [Int16] = []
 
@@ -251,9 +258,12 @@ public final class Transmitter: Sendable {
                 Result { () throws(SourceError) in try port.write(bytes) }
             }
             do { try result.get() } catch { throw .device(error) }
-            let peak = Double(chain.peak)
+            let peak = Double(chain.peak), now = ContinuousClock.now
+            let isLate = open && supplied.map { $0 < now } ?? false
+            supplied = max(supplied ?? now, now) + .milliseconds(port.blockLength)
             run.state.withLock { s in
-                s.progress = .now
+                s.progress = now
+                if isLate { s.gaps += 1 }
                 s.peak = open ? peak : 0
             }
             guard open else { return }
@@ -267,9 +277,9 @@ public final class Transmitter: Sendable {
         do { try port.openStream(samplesPerBlock: samples) } catch { throw .device(error) }
         defer { port.closeStream() }
 
-        // Der Wandler bekommt Stille, bevor der Oszillator anläuft.
-        try deliver(open: false)
-        try deliver(open: false)
+        // Der Wandler bekommt Stille, bevor der Oszillator anläuft, und zwar so viel,
+        // dass sie im Netz auch für dessen Einschalten reicht.
+        for _ in 0..<max(port.queuedBlocks - 1, 2) where !run.isReleased { try deliver(open: false) }
         guard !run.isReleased else { return }
         let state = try perform(run) { () throws(SourceError) in
             try port.startOscillator(frequency: request.frequency)
@@ -284,6 +294,11 @@ public final class Transmitter: Sendable {
         var power = run.state.withLock { $0.power }
         try perform(run) { () throws(SourceError) in try port.setAttenuation(power) }
 
+        // Den Vorrat wieder auffüllen. Ab dann gibt das Gerät den Takt vor, und das
+        // Mikrofon kommt mit.
+        let full = Duration.milliseconds((port.queuedBlocks - 1) * port.blockLength)
+        for _ in 0..<port.queuedBlocks where !run.isReleased && supplied! - .now < full { try deliver(open: false) }
+        guard !run.isReleased else { return }
         microphone.discard()
         enter(.onAir, run)
         while !run.isReleased {
@@ -311,10 +326,11 @@ public final class Transmitter: Sendable {
         }
         if !isSafe {
             enter(.stuck, run)
-            // Eine Minute lang. Danach ist das Gerät wohl weg; vor jeder neuen
+            // Zehn Minuten lang: Ein WLAN kommt auch spät wieder. Vor jeder neuen
             // Sendung und beim Verbinden wird ohnehin zuerst abgeschaltet.
             var isSafe = false
-            for _ in 0..<120 where !isSafe {
+            let deadline = ContinuousClock.now + .seconds(600)
+            while !isSafe, ContinuousClock.now < deadline {
                 Thread.sleep(forTimeInterval: 0.5)
                 isSafe = abort(run, .released)
             }

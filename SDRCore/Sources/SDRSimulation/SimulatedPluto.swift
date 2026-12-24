@@ -20,6 +20,10 @@ public final class SimulatedPluto: Sendable {
         public var ignoredWrites: [String] = []
         /// Nimmt Sendedaten an, bestätigt sie aber nicht.
         public var stallsTransmit = false
+        /// Umlaufzeit im Netz in Sekunden: So viel später wird jeder Befehl bearbeitet.
+        public var latency = 0.0
+        /// Mehr Empfangsdaten gibt das Netz nicht her.
+        public var bytesPerSecond = Double.infinity
 
         public init() {}
     }
@@ -44,6 +48,11 @@ public final class SimulatedPluto: Sendable {
         var faults = Faults()
         var clients: [ObjectIdentifier: Socket] = [:]
         var isAway = false
+        /// Teiler in der Logik, je Gerät 1 oder 8.
+        var dividers: [String: Double] = [:]
+        /// Puffer im Kern, je Gerät.
+        var buffers: [String: Int] = [:]
+        var lostSamples = 0
     }
 
     public let port: Int
@@ -73,6 +82,8 @@ public final class SimulatedPluto: Sendable {
 
     public var switches: [String] { registers.withLock { $0.switches } }
     public var commands: [String] { registers.withLock { $0.commands } }
+    /// Was der Empfang wegwerfen musste, weil es niemand abholte.
+    public var lostSamples: Int { registers.withLock { $0.lostSamples } }
     public var emissions: [Emission] { registers.withLock { $0.emissions } }
 
     public func clearRecording() {
@@ -168,6 +179,15 @@ public final class SimulatedPluto: Sendable {
         case .number(let range, let step, let unit):
             guard let number = Double(text.split(separator: " ").first ?? ""), range.contains(number) else { return -22 }
             let rounded = (number / step).rounded() * step
+            if path.hasSuffix("sampling_frequency"), !path.hasPrefix(PlutoDescription.phy) {
+                let chip = self.number("ad9361-phy INPUT voltage0 sampling_frequency"), divider = (chip / number).rounded()
+                guard divider == 1 || divider == 8 else { return -22 }
+                registers.withLock {
+                    $0.dividers[path] = divider
+                    $0.values[path] = String(Int(chip / divider))
+                }
+                return 0
+            }
             value = step >= 1 ? String(Int(rounded)) : String(format: "%.6f", rounded)
             if !unit.isEmpty { value += " " + unit }
         case .choice(let allowed):
@@ -182,6 +202,7 @@ public final class SimulatedPluto: Sendable {
             // Ein Chip, ein Takt.
             if path == "ad9361-phy INPUT voltage0 sampling_frequency" {
                 r.values["ad9361-phy OUTPUT voltage0 sampling_frequency"] = value
+                for path in PlutoDescription.dividers { r.values[path] = String(Int((Double(value) ?? 0) / (r.dividers[path] ?? 1))) }
             }
         }
         return 0
@@ -251,6 +272,8 @@ public final class SimulatedPluto: Sendable {
         func serve() {
             while let line = readLine() {
                 if line.isEmpty { continue }
+                let latency = pluto.faults.latency
+                if latency > 0 { Thread.sleep(forTimeInterval: latency) }
                 guard pluto.admit(line), handle(line.split(separator: " ").map(String.init)) else { return }
             }
         }
@@ -260,7 +283,11 @@ public final class SimulatedPluto: Sendable {
             switch (words[0].uppercased(), words.count) {
             case ("VERSION", _): return socket.write(Array("0.25.v0.25  \n".utf8))
             case ("PRINT", _): return replyText(PlutoDescription.xml)
-            case ("TIMEOUT", 2), ("SET", 4): return reply(0)
+            case ("TIMEOUT", 2): return reply(0)
+            case ("SET", 4):
+                guard words[2] == "BUFFERS_COUNT", let count = Int(words[3]), count > 0 else { return reply(-22) }
+                pluto.registers.withLock { $0.buffers[name(words[1])] = count }
+                return reply(0)
             case ("EXIT", _): return false
             case ("READ", 3...):
                 let path = ([name(words[1])] + words[2...]).joined(separator: " ")
@@ -290,9 +317,10 @@ public final class SimulatedPluto: Sendable {
             }
         }
 
-        private var rate: Double { pluto.number("ad9361-phy INPUT voltage0 sampling_frequency") }
+        private func buffers(_ device: String) -> Double { Double(pluto.registers.withLock { $0.buffers[device] } ?? 4) }
 
         private func sendSamples(_ bytes: Int) -> Bool {
+            let rate = pluto.number(PlutoDescription.dividers[0]), buffers = buffers(PlutoDescription.receiver)
             var rest = bytes, isFirst = true
             while rest > 0 {
                 let part = min(rest, 4 * samples)
@@ -301,7 +329,15 @@ public final class SimulatedPluto: Sendable {
                 generator.fill(&data, center: center, rate: rate)
                 due += Double(part / 4) / rate
                 let wait = due.timeIntervalSinceNow
-                if wait > 0 { Thread.sleep(forTimeInterval: wait) } else if wait < -0.25 { due = Date() }
+                let backlog = -wait - max(buffers * Double(samples) / rate, 0.25)
+                if wait > 0 {
+                    Thread.sleep(forTimeInterval: wait)
+                } else if backlog > 0 {
+                    due += backlog
+                    pluto.registers.withLock { $0.lostSamples += Int(backlog * rate) }
+                }
+                let speed = pluto.faults.bytesPerSecond
+                if speed.isFinite { Thread.sleep(forTimeInterval: Double(part) / speed) }
                 let mask = isFirst ? Array("00000003\n".utf8) : []
                 guard reply(part, mask), data.withUnsafeBytes({ socket.write($0) }) else { return false }
                 isFirst = false
@@ -310,8 +346,9 @@ public final class SimulatedPluto: Sendable {
             return true
         }
 
-        /// Vier Puffer im Kern: So lange dauert es, bis ein Block hinausgeht.
+        /// Mit vier Puffern im Kern dauert es vier Blöcke, bis einer hinausgeht.
         private func receiveSamples(_ bytes: Int) -> Bool {
+            let rate = pluto.number(PlutoDescription.dividers[1]), buffers = buffers(PlutoDescription.transmitter)
             guard reply(0), let data = readData(bytes) else { return false }
             while pluto.faults.stallsTransmit {
                 if isStopped { return false }
@@ -328,8 +365,10 @@ public final class SimulatedPluto: Sendable {
             DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + max(begin.timeIntervalSinceNow, 0)) {
                 pluto.radiate(samples, at: begin)
             }
-            let wait = due.timeIntervalSinceNow - 4 * duration
-            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            let wait = due.timeIntervalSinceNow - buffers * duration
+            // Die zweite Antwort kostet einen eigenen Umlauf.
+            let pause = max(wait, 0) + pluto.faults.latency
+            if pause > 0 { Thread.sleep(forTimeInterval: pause) }
             return reply(bytes)
         }
     }
@@ -352,6 +391,9 @@ enum PlutoDescription {
     static let phy = "ad9361-phy", receiver = "cf-ad9361-lpc", transmitter = "cf-ad9361-dds-core-lpc"
     static let names = ["iio:device0": phy, "iio:device2": transmitter, "iio:device3": receiver]
 
+    /// Raten der Datenströme, Empfang und Senden
+    static let dividers = ["\(receiver) INPUT voltage0 sampling_frequency", "\(transmitter) OUTPUT voltage0 sampling_frequency"]
+
     enum Limits {
         case number(ClosedRange<Double>, step: Double, unit: String)
         case choice([String])
@@ -359,6 +401,7 @@ enum PlutoDescription {
 
     private static let frequency = Limits.number(70e6...6e9, step: 1, unit: "")
     private static let rate = Limits.number(2_083_333...61_440_000, step: 1, unit: "")
+    private static let streamRate = Limits.number(260_416...61_440_000, step: 1, unit: "")
     private static let bandwidth = Limits.number(200_000...56_000_000, step: 1, unit: "")
     private static let scale = Limits.number(0...1, step: 0.000001, unit: "")
     private static let tones = (0..<4).map { "altvoltage\($0)" }
@@ -377,8 +420,8 @@ enum PlutoDescription {
             "\(phy) OUTPUT voltage0 hardwaregain": .number(-89.75...0, step: 0.25, unit: "dB"),
             "\(phy) in_out_voltage_filter_fir_en": .choice(["0", "1"]),
             "\(phy) calib_mode": .choice(["auto", "manual", "manual_tx_quad", "tx_quad", "rf_dc_offs"]),
-            "\(receiver) INPUT voltage0 sampling_frequency": rate,
-            "\(transmitter) OUTPUT voltage0 sampling_frequency": rate,
+            dividers[0]: streamRate,
+            dividers[1]: streamRate,
         ]
         for tone in tones { all["\(transmitter) OUTPUT \(tone) scale"] = scale }
         return all

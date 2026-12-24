@@ -21,6 +21,11 @@ let usage = """
     sdrtool receive --file aufnahme.wav [--frequency …] [--mode …] …
         Dasselbe aus einer IQ-Aufnahme.
 
+    Steht der Pluto im Netz, bei receive und transmit --network angeben: größere Puffer, 768 kS/s.
+
+    sdrtool check --pluto pluto.local
+        Fragt nach, wer antwortet und wie schnell; verstellt nichts.
+
     sdrtool safe --pluto 192.168.2.1
         Schaltet den Sender eines Pluto ab und liest nach.
 
@@ -83,6 +88,9 @@ case "serve":
 case "receive":
     receive()
 
+case "check":
+    check()
+
 case "safe":
     makeSafe()
 
@@ -98,7 +106,7 @@ default:
     let pluto = option("--pluto")
     let host = pluto ?? option("--host") ?? "127.0.0.1"
     let port = number("--port", pluto == nil ? RTLTCP.defaultPort : IIODClient.defaultPort)
-    let simulated = flag("--simulation")
+    let link = plutoLink(), simulated = flag("--simulation")
     let file = option("--file").map { URL(fileURLWithPath: $0) }, recorded = file.flatMap(Recording.init)
     if let file, recorded?.header.center == nil { fail("\(file.path) ist keine IQ-Aufnahme.") }
     let text = option("--frequency") ?? recorded?.header.center.map { "\($0) Hz" } ?? "100,3"
@@ -106,7 +114,7 @@ default:
     guard let mode = DemodulationMode(rawValue: (option("--mode") ?? "wfm").lowercased()) else {
         fail("Betriebsarten: \(DemodulationMode.allCases.map(\.rawValue).joined(separator: ", "))")
     }
-    var tuning = TuningState(frequency: frequency, sampleRate: number("--rate", pluto == nil ? 2_048_000 : 3_072_000), mode: mode)
+    var tuning = TuningState(frequency: frequency, sampleRate: number("--rate", pluto == nil ? 2_048_000 : link.defaultRate), mode: mode)
     if let header = recorded?.header { tuning.fix(center: header.center!, sampleRate: header.sampleRate) }
     tuning.setBandwidth(number("--bandwidth", mode.defaultBandwidth))
     var device = DeviceSettings(center: tuning.center, sampleRate: tuning.sampleRate)
@@ -122,7 +130,7 @@ default:
     } else if simulated {
         SimulatedSource()
     } else if pluto != nil {
-        PlutoSource(host: host, port: port)
+        PlutoSource(host: host, port: port, link: link)
     } else {
         RTLTCPSource(host: host, port: port)
     }
@@ -183,6 +191,17 @@ default:
     return (host, number("--port", IIODClient.defaultPort))
 }
 
+/// Größere Puffer und kleinere Rate, wenn der Pluto im Netz steht.
+@MainActor func plutoLink() -> PlutoLink { flag("--network") ? .network : .usb }
+
+@MainActor func check() {
+    let (host, port) = plutoAddress()
+    do {
+        let report = try PlutoSource.probe(host: host, port: port)
+        print("\(report.model), Firmware \(report.firmware), \(report.address), Antwort in \(Int((report.roundTrip * 1_000).rounded(.up))) ms")
+    } catch { fail(error.message) }
+}
+
 @MainActor func makeSafe() {
     let (host, port) = plutoAddress()
     // Schon das Verbinden schaltet ab und bricht ab, wenn das nicht gelingt.
@@ -199,7 +218,7 @@ default:
 }
 
 @MainActor func transmit() {
-    let (host, port) = plutoAddress()
+    let (host, port) = plutoAddress(), link = plutoLink()
     guard let text = option("--frequency"), let frequency = FrequencyFormat.parse(text) else {
         fail("Es fehlt --frequency, z. B. 433,5.")
     }
@@ -222,9 +241,9 @@ default:
     guard flag("--really-transmit") else { fail("Zum Senden fehlt --really-transmit.") }
     guard arguments.isEmpty else { fail("Unbekannt: \(arguments.joined(separator: " "))\n\n\(usage)") }
 
-    var device = DeviceSettings(center: frequency + 384_000, sampleRate: 3_072_000)
+    var device = DeviceSettings(center: frequency + link.defaultRate / 4, sampleRate: link.defaultRate)
     device.correction = correction ?? 0
-    let session = ReceiverSession(source: PlutoSource(host: host, port: port), settings: ReceiverSettings(
+    let session = ReceiverSession(source: PlutoSource(host: host, port: port, link: link), settings: ReceiverSettings(
         device: device, frequency: frequency, channel: ChannelSettings(mode: .nfm)), handlers: .init(failed: { fail($0.message) }))
     do {
         let info = try session.start()
@@ -241,7 +260,7 @@ default:
         var n = 0
         while transmitter.isBusy {
             // Der Puffer nimmt nur, was hineinpasst; der Ton läuft im Takt des Senders.
-            while transmitter.microphone.fill < 4_800 {
+            while transmitter.microphone.fill < 9_600 {
                 let samples = (0..<480).map { Float(0.3 * sin(2 * .pi * tone * Double(n + $0) / 48_000)) }
                 samples.withUnsafeBufferPointer { transmitter.microphone.write(mono: $0) }
                 n += 480

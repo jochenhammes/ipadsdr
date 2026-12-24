@@ -23,6 +23,9 @@ public final class IIODClient: @unchecked Sendable {
         self.timeout = timeout
     }
 
+    /// Zahlenadresse der Gegenstelle
+    var peer: String? { socket.peer }
+
     /// Beendet auch einen gerade wartenden Aufruf in einem anderen Thread.
     public func shutdown() { socket.shutdown() }
 
@@ -77,19 +80,23 @@ public final class IIODClient: @unchecked Sendable {
 
     func close(_ device: String) throws(SourceError) { try command("CLOSE \(device)") }
 
-    /// Füllt `target` vollständig. Wartet dabei auf das Gerät.
-    func readBuffer(_ device: String, maskLength: Int,
-                    into target: UnsafeMutableRawBufferPointer) throws(SourceError) {
+    /// Holt mit einer Anfrage `times` Puffer und reicht jeden weiter, sobald er
+    /// da ist. `buffer` ist so groß wie der geöffnete Puffer im Gerät.
+    func readBuffers(_ device: String, maskLength: Int, times: Int, through buffer: UnsafeMutableRawBufferPointer,
+                     _ use: (UnsafeRawBufferPointer) -> Void) throws(SourceError) {
         try locked { () throws(SourceError) in
-            let line = "READBUF \(device) \(target.count)"
+            let line = "READBUF \(device) \(times * buffer.count)"
             try send(line)
-            var filled = 0
-            while filled < target.count {
-                let count = try check(readNumber(), line)
-                guard count > 0, count <= target.count - filled else { throw broken(.noData) }
-                if filled == 0 { try skip(maskLength + 1) }
-                try readExactly(UnsafeMutableRawBufferPointer(rebasing: target[filled..<filled + count]))
-                filled += count
+            for round in 0..<times {
+                var filled = 0
+                while filled < buffer.count {
+                    let count = try check(readNumber(), line)
+                    guard count > 0, count <= buffer.count - filled else { throw broken(.noData) }
+                    if round == 0 && filled == 0 { try skip(maskLength + 1) }
+                    try readExactly(UnsafeMutableRawBufferPointer(rebasing: buffer[filled..<filled + count]))
+                    filled += count
+                }
+                use(UnsafeRawBufferPointer(buffer))
             }
         }
     }

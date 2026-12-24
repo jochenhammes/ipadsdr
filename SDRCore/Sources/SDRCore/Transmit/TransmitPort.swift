@@ -23,6 +23,8 @@ public protocol TransmitPort: AnyObject, Sendable {
     var sampleRate: Int { get }
     /// So viele Blöcke liegen höchstens zwischen `write` und der Antenne.
     var queuedBlocks: Int { get }
+    /// Länge eines Blocks in Millisekunden.
+    var blockLength: Int { get }
 
     /// Größte Dämpfung und Oszillator aus, zurückgelesen. Darf jederzeit und
     /// aus jedem Thread kommen, auch mehrfach. false: Zustand unbekannt.
@@ -39,4 +41,8 @@ public protocol TransmitPort: AnyObject, Sendable {
     func startOscillator(frequency: Int) throws(SourceError)
     func setAttenuation(_ decibels: Double) throws(SourceError)
     func readState() throws(SourceError) -> TransmitterState
+}
+
+extension TransmitPort {
+    public var blockLength: Int { 10 }
 }

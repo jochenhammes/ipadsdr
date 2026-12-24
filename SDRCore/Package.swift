@@ -13,6 +13,8 @@ let package = Package(
     platforms: [.iOS("26.0"), .macOS("15.0")],
     products: [
         .library(name: "SDRCore", targets: ["SDRCore"]),
+        // Für die Bedientests der App
+        .library(name: "SDRSimulation", targets: ["SDRSimulation"]),
         .executable(name: "sdrtool", targets: ["sdrtool"]),
     ],
     targets: [

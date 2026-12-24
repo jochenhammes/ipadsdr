@@ -194,10 +194,27 @@ denn über sie wird abgeschaltet.
   verschiedene Raten waren schon in `pluto-tx` ein ungelöstes Problem. 3,072 MS/s ist
   64 × 48 kHz und liegt über der Grenze von 2,083 MS/s, ab der es ohne Zusatzfilter geht.
 - Über USB sind dauerhaft knapp 5 MS/s realistisch (`pluto-tx` maß 4,7–4,9 über das Netz).
-- **Für WLAN** lässt sich die Datenmenge mit dem ×8-Filter im Pluto auf 384 kS/s senken (später).
+- **Raten unter 2,083 MS/s** (384, 768 und 1152 kS/s) entstehen mit den ×8-Filtern in der Logik des Pluto: Der Chip
+  läuft achtmal so schnell, `cf-ad9361-lpc` und `cf-ad9361-dds-core-lpc` teilen durch 8. Am Gerät noch offen: ob
+  der Sendepegel mit Filter derselbe ist und wie weit die Spiegel bei Vielfachen der kleinen Rate gedämpft sind.
 - Empfang: 12 Bit rechtsbündig in 16 Bit. Senden: linksbündig, die unteren 4 Bit entfallen.
   Verwechselt man das, ist das Signal um 24 dB falsch.
 - Verstärkung von Hand 0–73 dB oder AGC des Chips (`slow_attack`).
+
+**Pluto im Netz.** Gleiche Verbindungen, aber jede Antwort kostet einen Umlauf, und WLAN stockt:
+
+| | USB | Netz |
+|---|---|---|
+| Abtastrate (Vorgabe) | 3,072 MS/s | 768 kS/s |
+| Empfang: Puffer im Pluto, je Anfrage | 4 × 20 ms, 1 | 16 × 20 ms, 5 |
+| Vorrat vor der Wiedergabe | 150 ms | 400 ms |
+| Senden: Schlange im Pluto | 6 × 10 ms | 6 × 60 ms |
+
+- Ein Name wird nur beim Verbinden aufgelöst. Danach gilt die Adresse, die geantwortet hat; das Abschalten
+  hängt also nicht an mDNS. Führt ein Name auf mehrere Adressen, bekommt jede ihren Teil der Zeit.
+- Der Pluto meldet nicht, wenn er Empfangsdaten wegwirft. Die App vergleicht die Menge mit der Uhr
+  (8 s) und warnt unter 95 %. Beim Senden zählt sie Blöcke, die zu spät kamen.
+- Gegen die Simulation geprüft mit 15 ms je Umlauf, mit Hängern von 180 ms und mit zu wenig Durchsatz.
 
 ### 6.3 Umbauten am vorhandenen Code ✅
 
@@ -289,7 +306,9 @@ Weitere Regeln:
 bliebe an. Beim Abziehen des USB-Kabels verliert der Pluto den Strom, mit eigenem Netzteil oder
 im Netzwerk nicht. Gegenmittel ist der **Wächter auf dem Pluto**
 ([`Pluto/waechter.sh`](Pluto/waechter.sh), Anleitung darin): Läuft der Oszillator etwa zwei Sekunden
-ohne aktiven Sendepuffer, schaltet er in den sicheren Zustand. Vor Betrieb mit Endstufe Pflicht. Er ist an
+ohne dass Blöcke hinausgehen, schaltet er in den sicheren Zustand. Der offene Sendepuffer allein sagt nichts:
+Verschwindet das Netz, hält `iiod` ihn bis zu 70 Sekunden offen (Keepalive 10 s + 6 × 10 s). Der Wächter zählt
+deshalb die Unterbrechungen des Sende-DMA (`7c420000`) in `/proc/interrupts`. Vor Betrieb mit Endstufe Pflicht. Er ist an
 einem nachgebauten Geräteverzeichnis geprüft, am Pluto noch nicht.
 
 ### 6.6 Senden: Oberfläche
@@ -384,7 +403,7 @@ M17 und RADE V1, siehe Abschnitt 12.
 *Fertig, wenn:* beide Arten von einem fremden Sender zu verstehen sind.
 
 **M6 – Komfort**
-RDS (umgesetzt, gegen `redsea` und dessen Aufnahme eines echten Senders geprüft), feinere Auflösung beim starken Vergrößern (Zoom-FFT), Pluto im WLAN mit 384 kS/s.
+RDS (umgesetzt, gegen `redsea` und dessen Aufnahme eines echten Senders geprüft), feinere Auflösung beim starken Vergrößern (Zoom-FFT).
 
 **M7 – Aufnahme und Hintergrund**
 Ton- und IQ-Aufnahme in die Dateien-App und Wiedergabe sind umgesetzt. Offen: Empfang im Hintergrund prüfen,

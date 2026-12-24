@@ -83,7 +83,7 @@ import Observation
         let saved = store.load().flatMap { try? JSONDecoder().decode(SavedState.self, from: $0) } ?? SavedState()
         source = saved.source
         profiles = saved.profiles
-        var profile = saved.profiles[saved.source.kind.rawValue] ?? SourceProfile(saved.source.kind)
+        var profile = saved.profiles[saved.source.profile] ?? SourceProfile(saved.source)
         profile.tuning.setLimits(saved.source.kind.frequencyLimits)
         tuning = profile.tuning
         device = profile.device
@@ -107,7 +107,12 @@ import Observation
         switch settings.kind {
         case .simulation: SimulatedSource()
         case .rtlTCP: RTLTCPSource(host: settings.host.trimmingCharacters(in: .whitespaces), port: settings.port)
-        case .pluto: PlutoSource(host: settings.plutoHost.trimmingCharacters(in: .whitespaces), port: settings.plutoPort)
+        case .pluto:
+            if let pluto = settings.networkPluto {
+                PlutoSource(host: pluto.host, port: pluto.port, link: .network)
+            } else {
+                PlutoSource(host: settings.plutoHost.trimmingCharacters(in: .whitespaces), port: settings.plutoPort)
+            }
         case .file: FileSource(nil)             // der Ordner ist nur dem Modell bekannt
         }
     }
@@ -201,15 +206,46 @@ import Observation
         // Andere Quelle: nicht mit der alten weiterlaufen.
         if isActive || state != .stopped { stop() }
         tuning.isCenterFixed = false
-        if old.kind != source.kind {
-            profiles[old.kind.rawValue] = SourceProfile(tuning: tuning, device: device, isCalibrated: hasCalibration)
-            let profile = profiles[source.kind.rawValue] ?? SourceProfile(source.kind)
+        if old.profile != source.profile {
+            profiles[old.profile] = SourceProfile(tuning: tuning, device: device, isCalibrated: hasCalibration)
+            let profile = profiles[source.profile] ?? SourceProfile(source)
             tuning = profile.tuning
             tuning.setLimits(source.kind.frequencyLimits)
             device = profile.device
             hasCalibration = profile.isCalibrated
         }
         changed(from: old, to: source)
+    }
+
+    // MARK: - Plutos im Netz
+
+    /// Nimmt einen auf oder ändert ihn und wählt ihn aus.
+    public func savePluto(_ pluto: PlutoAddress) {
+        var new = source
+        if let index = new.plutos.firstIndex(where: { $0.id == pluto.id }) {
+            new.plutos[index] = pluto
+        } else {
+            new.plutos.append(pluto)
+        }
+        (new.kind, new.plutoID) = (.pluto, pluto.id)
+        source = new
+    }
+
+    public func removePluto(_ id: PlutoAddress.ID) {
+        var new = source
+        new.plutos.removeAll { $0.id == id }
+        if new.plutoID == id { new.plutoID = nil }
+        source = new
+        profiles["pluto-\(id)"] = nil
+    }
+
+    public nonisolated static func check(_ pluto: PlutoAddress) async -> Result<PlutoReport, SourceError> {
+        await withCheckedContinuation { done in
+            // Wartet auf das Netz, also nicht auf einem der wenigen Threads für async.
+            Thread.detachNewThread {
+                done.resume(returning: Result { () throws(SourceError) in try PlutoSource.probe(host: pluto.host, port: pluto.port) })
+            }
+        }
     }
 
     // MARK: - Aufnahme
@@ -327,7 +363,7 @@ import Observation
         var state = SavedState()
         state.source = source
         state.profiles = profiles
-        state.profiles[source.kind.rawValue] = SourceProfile(tuning: tuning, device: device, isCalibrated: hasCalibration)
+        state.profiles[source.profile] = SourceProfile(tuning: tuning, device: device, isCalibrated: hasCalibration)
         state.squelch = isSquelchOn ? squelchLevel : nil
         state.squelchLevel = squelchLevel
         state.deemphasis = deemphasis

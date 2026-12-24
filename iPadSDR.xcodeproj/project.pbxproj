@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		F0314DDCF73D244975F979F4 /* SDRCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2254342BECCEAFBD04538E0A /* SDRCore */; };
+		5D1A0C7E93B24F6E8A20B7C1 /* SDRSimulation in Frameworks */ = {isa = PBXBuildFile; productRef = 7E4B92D05CA84F1BB3D6E8F2 /* SDRSimulation */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,6 +74,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5D1A0C7E93B24F6E8A20B7C1 /* SDRSimulation in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -156,6 +158,9 @@
 				9D931B2457D98D60C159BCF7 /* AppUITests */,
 			);
 			name = AppUITests;
+			packageProductDependencies = (
+				7E4B92D05CA84F1BB3D6E8F2 /* SDRSimulation */,
+			);
 			productName = AppUITests;
 			productReference = B32BDD5F9E06012F8DC39A7D /* AppUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
@@ -368,6 +373,10 @@
 		2254342BECCEAFBD04538E0A /* SDRCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = SDRCore;
+		};
+		7E4B92D05CA84F1BB3D6E8F2 /* SDRSimulation */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SDRSimulation;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

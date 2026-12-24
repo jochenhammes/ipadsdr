@@ -80,6 +80,7 @@ public enum SourceError: Error, Equatable, Sendable {
     case connectionLost
     case noData
     case noPluto(String)
+    case noNetworkPluto(String)
     case notPluto
     /// Das Gerät hat einen Befehl abgelehnt.
     case refused(String)
@@ -89,16 +90,18 @@ public enum SourceError: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .unknownHost(let host): "Der Rechner „\(host)“ wurde nicht gefunden."
+        case .unknownHost(let host): "Der Rechner „\(host)“ wurde nicht gefunden. Versuch es mit der IP-Adresse."
         case .unreachable(let address): "Keine Verbindung zu \(address). Läuft dort ein rtl_tcp-Server?"
         case .notRTLTCP: "Die Gegenstelle antwortet nicht wie ein rtl_tcp-Server. Vielleicht ist schon ein anderes Programm verbunden."
         case .connectionLost: "Der Server hat die Verbindung beendet."
         case .noData: "Es kommen keine Daten mehr an."
         case .noPluto(let address): "Kein Pluto unter \(address). Am iPad braucht er den USB-Modus NCM (siehe Anleitung)."
+        case .noNetworkPluto(let address):
+            "Kein Pluto unter \(address). Ist er eingeschaltet, und ist das iPad im selben Netz? Erlaube der App in den Einstellungen das lokale Netzwerk."
         case .notPluto: "Die Gegenstelle ist kein Pluto."
         case .refused(let what): "Der Pluto hat einen Befehl abgelehnt: \(what)"
         case .noRecording(let name): name.map { "Die Aufnahme „\($0)“ ist nicht zu lesen." } ?? "Wähl unter „Aufnahmen“ eine IQ-Aufnahme aus."
-        case .transmitterStuck: "Der Sender ließ sich nicht abschalten. Zieh den Pluto vom Strom ab!"
+        case .transmitterStuck: "Der Sender ließ sich nicht abschalten. Nimm den Pluto vom Strom!"
         }
     }
 }
@@ -112,6 +115,12 @@ public protocol IQSource: AnyObject, Sendable {
 
     /// Der Sender im selben Gerät; nil, wenn es keinen hat. Erst nach `start` abfragen.
     var transmitPort: (any TransmitPort)? { get }
+
+    /// Ton, der vor der Wiedergabe gesammelt wird, in Sekunden.
+    var cushion: Double { get }
+
+    /// Anteil der Daten, der zuletzt ankam; 1, solange nichts fehlt.
+    var delivery: Double { get }
 
     /// Verbindet und startet den Datenstrom. Darf blockieren.
     /// `ended` meldet ein Ende, das nicht von `stop()` ausging.
@@ -127,4 +136,6 @@ public protocol IQSource: AnyObject, Sendable {
 extension IQSource {
     public var format: SampleFormat { .unsigned8 }
     public var transmitPort: (any TransmitPort)? { nil }
+    public var cushion: Double { 0.15 }
+    public var delivery: Double { 1 }
 }

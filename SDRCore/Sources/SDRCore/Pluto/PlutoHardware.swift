@@ -4,6 +4,7 @@ import Foundation
 struct PlutoLayout: Sendable {
 
     let name: String
+    let firmware: String
     let phy: String
     let receiver: String
     let transmitter: String
@@ -25,6 +26,7 @@ struct PlutoLayout: Sendable {
         let model = context.attributes["hw_model"] ?? "Pluto"
         // „Analog Devices PlutoSDR Rev.C (Z7010-AD9363A)“ ist für die Anzeige zu lang.
         name = model.replacingOccurrences(of: "Analog Devices ", with: "")
+        firmware = context.attributes["fw_version"] ?? "?"
         self.phy = phy.id
         self.receiver = receiver.id
         self.transmitter = transmitter.id
@@ -59,10 +61,14 @@ struct PlutoLayout: Sendable {
 
 public enum Pluto {
 
-    /// Vielfache von 48 kS/s für einfache Umsetzung beim Senden. Darunter
-    /// bräuchte der Chip Zusatzfilter, darüber wird es über USB eng.
-    public static let sampleRates = [2_304_000, 3_072_000, 3_840_000, 4_608_000]
+    /// Vielfache von 384 kS/s für einfache Umsetzung beim Senden. Darüber wird es
+    /// über USB eng, die kleinen sind fürs WLAN.
+    public static let sampleRates = [384_000, 768_000, 1_152_000, 2_304_000, 3_072_000, 3_840_000, 4_608_000]
     public static let defaultGains = Array(stride(from: 0, through: 710, by: 10))
+
+    /// Unter 25/12 MS/s läuft der Chip selbst nicht. Dann arbeitet er achtmal so
+    /// schnell, und die Filter in der Logik des Pluto teilen durch 8.
+    static func chipRate(for rate: Int) -> Int { rate < 2_083_334 ? 8 * rate : rate }
 
     /// Liest „[70000000 1 6000000000]“: kleinster Wert, Schritt, größter Wert.
     static func range(_ text: String) -> (low: Double, step: Double, high: Double)? {

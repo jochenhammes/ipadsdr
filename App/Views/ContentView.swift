@@ -35,7 +35,7 @@ struct ContentView: View {
                 }
             }
             .animation(.snappy(duration: 0.2), value: showsPanel)
-            .overlay { if model.transmit.status.phase == .stuck { StuckWarning() } }
+            .overlay { if model.transmit.status.phase == .stuck { StuckWarning(isRemote: model.source.isRemotePluto) } }
         }
         .background(Theme.panel.ignoresSafeArea())
     }

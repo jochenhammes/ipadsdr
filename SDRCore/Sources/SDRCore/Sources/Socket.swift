@@ -38,8 +38,11 @@ public final class Socket: @unchecked Sendable {
         }
         defer { freeaddrinfo(first) }
 
+        // Ein Name kann auf mehrere Adressen führen, auch auf veraltete. Jede bekommt
+        // ihren Teil der Zeit, damit eine tote die anderen nicht aufhält.
         let deadline = Date().addingTimeInterval(timeout)
-        for info in sequence(first: first, next: { $0.pointee.ai_next }) {
+        let candidates = Array(sequence(first: first, next: { $0.pointee.ai_next }))
+        for (index, info) in candidates.enumerated() {
             let fd = socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
             guard fd >= 0 else { continue }
             let flags = fcntl(fd, F_GETFL)
@@ -47,7 +50,7 @@ public final class Socket: @unchecked Sendable {
             var connected = platformConnect(fd, info.pointee.ai_addr, info.pointee.ai_addrlen) == 0
             if !connected && errno == EINPROGRESS {
                 var poller = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-                let wait = Int32(max(deadline.timeIntervalSinceNow, 0) * 1000)
+                let wait = Int32(max(deadline.timeIntervalSinceNow, 0) / Double(candidates.count - index) * 1000)
                 if poll(&poller, 1, wait) == 1 {
                     var status: Int32 = 0
                     var size = socklen_t(MemoryLayout<Int32>.size)
@@ -62,6 +65,20 @@ public final class Socket: @unchecked Sendable {
             close(fd)
         }
         throw .unreachable("\(host):\(port)")
+    }
+
+    /// Die Gegenstelle als Zahlenadresse; damit entfällt bei weiteren Verbindungen die Namensauflösung.
+    public var peer: String? {
+        var address = sockaddr_storage()
+        var size = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        var text = [CChar](repeating: 0, count: 256)
+        let result = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { pointer in
+                getpeername(descriptor, pointer, &size) == 0
+                    ? getnameinfo(pointer, size, &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST) : -1
+            }
+        }
+        return result == 0 ? String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) : nil
     }
 
     /// Danach gilt `write` als gescheitert, wenn die Gegenstelle nichts mehr abnimmt.

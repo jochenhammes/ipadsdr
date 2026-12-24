@@ -24,6 +24,7 @@ struct TransmitSection: View {
                 .disabled(!transmit.isAvailable)
                 .accessibilityIdentifier("sendebereit")
             hint
+            remoteNote
 
             Divider()
             LabeledSlider(title: "Leistung", text: "\(transmit.power.formatted()) dB",
@@ -48,6 +49,16 @@ struct TransmitSection: View {
             }
         }
         .disabled(transmit.isBusy)
+    }
+
+    /// Was nur für einen Pluto im Netz gilt.
+    @ViewBuilder private var remoteNote: some View {
+        if model.source.isRemotePluto {
+            Text("Bricht das Netz während einer Sendung ab, kann nur der Wächter auf dem Pluto abschalten. Richte ihn vorher ein (Pluto/waechter.sh).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("waechter-hinweis")
+        }
     }
 
     /// Was fehlt, oder worauf gesendet würde.
@@ -190,6 +201,7 @@ struct TransmitBar: View {
     private var detail: String {
         if let problem = transmit.problem { return problem }
         if let denial = transmit.denial { return denial.message }
+        if transmit.status.gaps > 0 { return "Das Netz stockt: \(transmit.status.gaps) Lücken in der Sendung" }
         return "\(FrequencyFormat.short(Double(transmit.frequency))) · \(model.tuning.mode.label) · \(transmit.power.formatted()) dB"
             + (model.source.kind == .simulation ? " · nur Übung" : "")
     }
@@ -230,11 +242,17 @@ struct HoldButton: View {
 
 /// Der Sender antwortet nicht mehr. Verdeckt alles andere.
 struct StuckWarning: View {
+
+    /// Der Pluto steht woanders; ihn vom Strom zu nehmen kann dauern.
+    let isRemote: Bool
+
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 52))
             Text("Der Sender ist vielleicht noch an").font(.title2.bold())
-            Text("Er bestätigt das Abschalten nicht. Zieh den Pluto vom Strom ab. Die App versucht es weiter.")
+            Text(isRemote
+                ? "Der Pluto im Netz bestätigt das Abschalten nicht. Die App versucht es weiter. Nimm ihn vor Ort oder über eine schaltbare Steckdose vom Strom."
+                : "Er bestätigt das Abschalten nicht. Zieh den Pluto vom Strom ab. Die App versucht es weiter.")
                 .multilineTextAlignment(.center)
         }
         .padding(30)

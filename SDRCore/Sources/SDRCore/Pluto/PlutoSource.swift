@@ -18,33 +18,41 @@ public final class PlutoSource: IQSource {
         /// Senden und Empfangen zugleich wäre für USB zu viel.
         var isPaused = false
         var isStreaming = false
+        var delivery = 1.0
     }
 
     private let host: String
     private let port: Int
+    private let link: PlutoLink
     private let timeout: Double
     private let state = Mutex(State())
     private let changed = NSCondition()
     private let stopped = Atomic<Bool>(false)
 
-    public init(host: String, port: Int = IIODClient.defaultPort, timeout: Double = 4) {
+    public init(host: String, port: Int = IIODClient.defaultPort, link: PlutoLink = .usb, timeout: Double = 4) {
         self.host = host
         self.port = port
+        self.link = link
         self.timeout = timeout
     }
 
     public var transmitPort: (any TransmitPort)? { state.withLock { $0.transmitter } }
+    public var cushion: Double { link.cushion }
+    public var delivery: Double { state.withLock { $0.delivery } }
 
     public func start(_ settings: DeviceSettings, sink: @escaping IQSink,
                       ended: @escaping @Sendable (SourceError) -> Void) throws(SourceError) -> SourceInfo {
-        let control = try PlutoSource.connect(host, port, timeout: timeout)
+        let control = try PlutoSource.connect(host, port, link, timeout: timeout)
+        // Ab hier gilt die Adresse, die geantwortet hat. Beim Abschalten darf nichts
+        // davon abhängen, dass ein Name gerade aufzulösen ist.
+        let address = control.peer ?? host
         let layout = try PlutoLayout(control)
 
         // Vor allem anderen: Ein anderes Programm könnte den Sender eingeschaltet
         // zurückgelassen haben.
-        let transmitter = PlutoTransmitter(layout: layout, source: self, connect: { [host, port] () throws(SourceError) in
+        let transmitter = PlutoTransmitter(layout: layout, source: self, link: link, connect: { [port, link] () throws(SourceError) in
             // Ohne `self`: Abschalten muss auch noch gehen, wenn die Quelle schon weg ist.
-            try PlutoSource.connect(host, port, timeout: 1.5)
+            try PlutoSource.connect(address, port, link, timeout: 1.5)
         })
         guard transmitter.makeSafe() else { throw .transmitterStuck }
 
@@ -57,7 +65,7 @@ public final class PlutoSource: IQSource {
             stride(from: max(range.low, 0), through: range.high, by: range.step).map { Int(($0 * 10).rounded()) }
         }
         let frequencies = (try? control.read(layout.frequencyRange)).flatMap(Pluto.range).map { Int($0.low)...Int($0.high) }
-        let stream = try PlutoSource.connect(host, port, timeout: timeout)
+        let stream = try PlutoSource.connect(address, port, link, timeout: timeout)
         state.withLock {
             $0.control = control
             $0.stream = stream
@@ -67,8 +75,8 @@ public final class PlutoSource: IQSource {
         }
         if stopped.load(ordering: .acquiring) { shutdown() }
 
-        let thread = Thread { [weak self] in
-            let error = PlutoSource.receive(stream, layout, sink: sink, source: { self })
+        let thread = Thread { [weak self, link] in
+            let error = PlutoSource.receive(stream, layout, link, sink: sink, source: { self })
             if let self, !self.stopped.load(ordering: .acquiring) { ended(error) }
         }
         thread.name = "Pluto-Empfang"
@@ -77,12 +85,30 @@ public final class PlutoSource: IQSource {
         return SourceInfo(name: "\(layout.name) · \(host)", gains: gains ?? Pluto.defaultGains, frequencies: frequencies)
     }
 
-    private static func connect(_ host: String, _ port: Int, timeout: Double) throws(SourceError) -> IIODClient {
+    private static func connect(_ host: String, _ port: Int, _ link: PlutoLink, timeout: Double) throws(SourceError) -> IIODClient {
         do {
             return try IIODClient(host: host, port: port, timeout: timeout)
-        } catch .unreachable, .unknownHost {
-            throw .noPluto(host)
+        } catch {
+            switch (error, link) {
+            case (.unreachable, .usb), (.unknownHost, .usb): throw .noPluto(host)
+            case (.unreachable, .network): throw .noNetworkPluto(host)
+            default: throw error
+            }
         }
+    }
+
+    /// Fragt nach, wer da antwortet und wie schnell, ohne etwas zu verstellen.
+    public static func probe(host: String, port: Int = IIODClient.defaultPort, timeout: Double = 4) throws(SourceError) -> PlutoReport {
+        let client = try connect(host, port, .network, timeout: timeout)
+        defer { client.shutdown() }
+        let layout = try PlutoLayout(client)
+        var longest = 0.0
+        for _ in 0..<5 {
+            let start = ContinuousClock.now
+            _ = try client.version()
+            longest = max(longest, (ContinuousClock.now - start).seconds)
+        }
+        return PlutoReport(model: layout.name, firmware: layout.firmware, address: client.peer ?? host, roundTrip: longest)
     }
 
     public func apply(_ settings: DeviceSettings, replacing old: DeviceSettings) {
@@ -111,10 +137,14 @@ public final class PlutoSource: IQSource {
     }
 
     private func setRate(_ rate: Int, _ client: IIODClient, _ layout: PlutoLayout) throws(SourceError) {
-        try client.write("\(rate)", to: layout.sampleRate)
-        // Ältere Firmware kennt diese Teiler nicht.
-        try? client.write("\(rate)", to: layout.receiveDivider)
-        try? client.write("\(rate)", to: layout.transmitDivider)
+        let chip = Pluto.chipRate(for: rate)
+        try client.write("\(chip)", to: layout.sampleRate)
+        for divider in [layout.receiveDivider, layout.transmitDivider] {
+            do { try client.write("\(rate)", to: divider) } catch {
+                // Ältere Firmware kennt die Teiler nicht; ohne sie geht nur die Rate des Chips.
+                if rate != chip { throw error }
+            }
+        }
         try client.write("\(rate * 9 / 10)", to: layout.receiveBandwidth)
         state.withLock { $0.transmitter }?.rateChanged()
     }
@@ -184,7 +214,7 @@ public final class PlutoSource: IQSource {
         }
     }
 
-    private static func receive(_ client: IIODClient, _ layout: PlutoLayout, sink: IQSink,
+    private static func receive(_ client: IIODClient, _ layout: PlutoLayout, _ link: PlutoLink, sink: IQSink,
                                 source: () -> PlutoSource?) -> SourceError {
         do throws(SourceError) {
             while true {
@@ -194,10 +224,14 @@ public final class PlutoSource: IQSource {
                 defer { buffer.deallocate() }
                 source()?.setStreaming(true)
                 defer { source()?.setStreaming(false) }
+                var meter = DeliveryMeter(rate: rate)
+                source()?.setDelivery(1)
+                _ = try? client.command("SET \(layout.receiver) BUFFERS_COUNT \(link.receiveBuffers)")
                 try client.open(layout.receiver, samples: samples, mask: layout.receiveMask)
                 while source()?.shouldStream(at: rate) == true {
-                    try client.readBuffer(layout.receiver, maskLength: layout.receiveMask.count, into: buffer)
-                    sink(UnsafeRawBufferPointer(buffer))
+                    try client.readBuffers(layout.receiver, maskLength: layout.receiveMask.count,
+                                           times: link.receiveRequest, through: buffer, sink)
+                    if let share = meter.add(samples * link.receiveRequest) { source()?.setDelivery(share) }
                 }
                 try client.close(layout.receiver)
             }
@@ -206,7 +240,35 @@ public final class PlutoSource: IQSource {
         }
     }
 
+    private func setDelivery(_ share: Double) { state.withLock { $0.delivery = share } }
+
     private func shouldStream(at rate: Int) -> Bool {
         !stopped.load(ordering: .acquiring) && state.withLock { !$0.isPaused && $0.settings?.sampleRate == rate }
+    }
+}
+
+/// Vergleicht, was ankommt, mit der Uhr. Reicht die Verbindung nicht, wirft der
+/// Pluto Daten weg, ohne es zu melden.
+struct DeliveryMeter {
+    /// Lang genug, dass ein voller Puffer im Gerät nicht ins Gewicht fällt.
+    static let window = 8.0
+    private let rate: Double
+    private var begin: ContinuousClock.Instant?
+    private var samples = 0
+
+    init(rate: Int) { self.rate = Double(rate) }
+
+    /// Am Ende jedes Fensters der angekommene Anteil, höchstens 1.
+    mutating func add(_ count: Int, at now: ContinuousClock.Instant = .now) -> Double? {
+        // Der erste Block stellt nur die Uhr.
+        guard let begin else {
+            begin = now
+            return nil
+        }
+        samples += count
+        let elapsed = (now - begin).seconds
+        guard elapsed >= DeliveryMeter.window else { return nil }
+        defer { (self.begin, samples) = (now, 0) }
+        return min(Double(samples) / rate / elapsed, 1)
     }
 }

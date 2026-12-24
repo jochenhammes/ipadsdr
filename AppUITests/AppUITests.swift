@@ -1,3 +1,4 @@
+import SDRSimulation
 import XCTest
 
 /// Bedient die App im Simulator wie ein Mensch, mit der eingebauten
@@ -255,6 +256,54 @@ import XCTest
         XCTAssertTrue(message.waitForExistence(timeout: 15))
         XCTAssertTrue(message.label.contains("NCM"))
         photo("13-pluto")
+    }
+
+    /// Ein Pluto im Netz: eintragen, prüfen, empfangen, senden. Er läuft hier im Test
+    /// und zeichnet auf, was aus der Antenne käme.
+    func testNetworkPluto() throws {
+        let pluto = try XCTUnwrap(SimulatedPluto(port: 0))
+        pluto.start()
+        defer { pluto.stop() }
+        let app = launch(["-abschnitt-senden", "1", "-abschnitt-radio", "0", "-abschnitt-lesezeichen", "0"])
+        app.segmentedControls["quelle-art"].buttons["Pluto"].tap()
+        app.buttons["pluto-wahl"].tap()
+        app.buttons["Pluto im Netz …"].tap()
+        let host = app.textFields["pluto-host"]
+        XCTAssertTrue(host.waitForExistence(timeout: 10))
+        host.tap()
+        host.typeText("localhost:\(pluto.port)")
+        app.textFields["pluto-name"].tap()
+        app.textFields["pluto-name"].typeText("Dachboden")
+        app.buttons["pluto-pruefen"].tap()
+        let result = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Firmware v0.39'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 20))
+        photo("18-pluto-im-netz")
+        app.buttons["pluto-sichern"].tap()
+        XCTAssertTrue(host.waitForNonExistence(timeout: 10))
+
+        start(app)
+        enter("145,5", app)
+        app.buttons["start-stopp"].tap()                        // merkt sich die Wahl über einen Neustart
+        XCTAssertTrue(app.buttons["empfang-starten"].waitForExistence(timeout: 10))
+        start(app)
+        waitForSignal(app, atLeast: 20)
+        XCTAssertEqual(frequency(app), "145,5 MHz")
+
+        let callsign = app.textFields["rufzeichen"]
+        callsign.tap()
+        callsign.typeText("DL0ABC\n")
+        flip("zulassung", app)
+        flip("sendebereit", app)
+        let key = app.buttons["sendetaste"], status = app.staticTexts["sendestatus"]
+        XCTAssertTrue(key.waitForExistence(timeout: 10))
+        pluto.clearRecording()
+        key.press(forDuration: 4)
+        wait(status, "Bereit")
+        photo("19-pluto-im-netz-empfang")
+        XCTAssertTrue(pluto.isDark)
+        let sent = pluto.emissions.filter { $0.isOscillatorOn && $0.samples.contains { $0 != 0 } }
+        XCTAssertGreaterThan(sent.count, 10)
+        XCTAssertTrue(sent.allSatisfy { $0.frequency == 145_500_000 && $0.attenuation == -40 })
     }
 
     /// Seltene Abstürze beim Starten und Anhalten fallen erst bei Wiederholung auf.

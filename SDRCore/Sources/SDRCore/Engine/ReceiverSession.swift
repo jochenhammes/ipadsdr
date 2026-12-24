@@ -26,6 +26,8 @@ public struct ReceiverStatus: Equatable, Sendable {
     public var signalToNoise = 0.0
     /// Seit dem Start verworfene IQ-Bytes.
     public var droppedBytes = 0
+    /// Anteil der Daten, den die Verbindung zuletzt geschafft hat.
+    public var delivery = 1.0
     /// Aussetzer der Wiedergabe.
     public var underruns = 0
 
@@ -61,7 +63,7 @@ public final class ReceiverSession: Sendable {
     }
 
     /// Audio mit 48 kS/s.
-    public let audio = AudioRing(capacity: 48_000, target: 7_200)
+    public let audio: AudioRing
 
     private let source: any IQSource
     private let handlers: Handlers
@@ -73,6 +75,7 @@ public final class ReceiverSession: Sendable {
     public init(source: any IQSource, settings: ReceiverSettings, handlers: Handlers) {
         self.source = source
         self.handlers = handlers
+        audio = AudioRing(capacity: 48_000, target: Int(48_000 * source.cushion))
         queue = SampleQueue(capacity: 1_600_000 * source.format.bytesPerPair, pair: source.format.bytesPerPair)
         state = Mutex(State(wanted: settings, applied: settings.device))
     }
@@ -242,6 +245,7 @@ public final class ReceiverSession: Sendable {
                 sinceStatus = 0
                 status.channel = channel.status
                 status.droppedBytes = queue.droppedBytes
+                status.delivery = source.delivery
                 status.underruns = audio.underrunCount
                 handlers.status(status)
             }

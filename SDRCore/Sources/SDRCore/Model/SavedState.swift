@@ -31,9 +31,10 @@ struct SourceProfile: Equatable, Codable {
     /// `device.correction` wurde an einem bekannten Sender bestimmt.
     var isCalibrated = false
 
-    init(_ kind: SourceKind) {
-        tuning = kind == .pluto ? TuningState(frequency: 433_500_000, sampleRate: 3_072_000, mode: .nfm) : TuningState()
-        tuning.setLimits(kind.frequencyLimits)
+    init(_ source: SourceSettings) {
+        tuning = source.kind == .pluto
+            ? TuningState(frequency: 433_500_000, sampleRate: source.plutoLink.defaultRate, mode: .nfm) : TuningState()
+        tuning.setLimits(source.kind.frequencyLimits)
         device = DeviceSettings(center: 0, sampleRate: tuning.sampleRate)
     }
 
@@ -47,13 +48,44 @@ public struct SourceSettings: Equatable, Codable, Sendable {
     /// RTLBridge auf demselben iPad.
     public var host = "127.0.0.1"
     public var port = RTLTCP.defaultPort
-    /// So meldet sich ein Pluto ab Werk am USB.
+    /// Pluto am USB-Anschluss; so meldet er sich ab Werk.
     public var plutoHost = "192.168.2.1"
     public var plutoPort = IIODClient.defaultPort
+    /// Plutos im Netz
+    public var plutos: [PlutoAddress] = []
+    /// Der gewählte davon; nil: der am USB-Anschluss.
+    public var plutoID: PlutoAddress.ID?
     /// Dateiname der gewählten Aufnahme
     public var file: String?
 
     public init() {}
+
+    /// Ältere Fassungen kannten nicht alle Angaben.
+    public init(from decoder: any Decoder) throws {
+        let all = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ standard: T) -> T {
+            (try? all.decodeIfPresent(T.self, forKey: key)) ?? standard
+        }
+        kind = read(.kind, kind)
+        host = read(.host, host)
+        port = read(.port, port)
+        plutoHost = read(.plutoHost, plutoHost)
+        plutoPort = read(.plutoPort, plutoPort)
+        plutos = read(.plutos, plutos)
+        plutoID = read(.plutoID, plutoID)
+        file = read(.file, file)
+    }
+
+    public var networkPluto: PlutoAddress? { plutoID.flatMap { id in plutos.first { $0.id == id } } }
+    public var plutoLink: PlutoLink { networkPluto == nil ? .usb : .network }
+    /// Der gewählte Pluto steht irgendwo im Netz, nicht am Kabel.
+    public var isRemotePluto: Bool { kind == .pluto && networkPluto != nil }
+
+    /// Unter diesem Schlüssel liegen Abstimmung, Verstärkung und Abgleich.
+    /// Jeder Pluto hat eigene, denn jeder Oszillator hat seinen eigenen Fehler.
+    var profile: String {
+        kind == .pluto ? networkPluto.map { "pluto-\($0.id)" } ?? kind.rawValue : kind.rawValue
+    }
 }
 
 public struct DisplaySettings: Equatable, Codable, Sendable {
@@ -83,7 +115,7 @@ public struct Bookmark: Equatable, Codable, Sendable, Identifiable {
 /// Was einen Neustart der App übersteht.
 struct SavedState: Codable {
     var source = SourceSettings()
-    /// Nach `SourceKind.rawValue`
+    /// Nach `SourceSettings.profile`
     var profiles: [String: SourceProfile] = [:]
     var squelch: Double?
     var squelchLevel = -60.0

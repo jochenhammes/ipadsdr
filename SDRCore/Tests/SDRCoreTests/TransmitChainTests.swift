@@ -78,16 +78,16 @@ private func largest(_ x: IQBuffer) -> Float {
 
     // MARK: SSB
 
-    @Test(arguments: [2_304_000, 3_072_000, 4_608_000])
+    @Test(arguments: [384_000, 768_000, 1_152_000, 2_304_000, 3_072_000, 4_608_000])
     func sidebandIsClean(rate: Int) {
         for (modulation, sign) in [(TransmitModulation.upperSideband, 1.0), (.lowerSideband, -1)] {
-            let line = Lines(transmit(modulation, rate: rate, tone(1_000)), rate: Double(rate))
+            let line = Lines(transmit(modulation, rate: rate, keep: max(0.1, 140_000 / Double(rate)), tone(1_000)), rate: Double(rate))
             let wanted = line(sign * 1_000)
             #expect(wanted > -16)
             #expect(line(-sign * 1_000) < wanted - 60)      // anderes Seitenband
             #expect(line(0) < wanted - 60)                  // Träger
             // Spiegel der beiden Interpolationsstufen
-            for image in [48_000.0, 96_000, 192_000, 384_000, 768_000] {
+            for image in [48_000.0, 96_000, 192_000, 384_000, 768_000] where image + 1_000 < Double(rate) / 2 {
                 #expect(line(image + sign * 1_000) < wanted - 65)
                 #expect(line(-image + sign * 1_000) < wanted - 65)
             }

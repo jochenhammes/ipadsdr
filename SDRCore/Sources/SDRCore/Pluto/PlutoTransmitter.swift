@@ -19,20 +19,23 @@ final class PlutoTransmitter: TransmitPort {
 
     private let layout: PlutoLayout
     private weak let source: PlutoSource?
+    private let link: PlutoLink
     private let connect: @Sendable () throws(SourceError) -> IIODClient
     private let state = Mutex(State())
     /// Hält Einschalten und Abschalten auseinander.
     private let switching = NSLock()
 
-    init(layout: PlutoLayout, source: PlutoSource,
+    init(layout: PlutoLayout, source: PlutoSource, link: PlutoLink,
          connect: @escaping @Sendable () throws(SourceError) -> IIODClient) {
         self.layout = layout
         self.source = source
+        self.link = link
         self.connect = connect
     }
 
     var sampleRate: Int { source?.sampleRate ?? 3_072_000 }
-    let queuedBlocks = 6
+    var queuedBlocks: Int { link.transmitBuffers }
+    var blockLength: Int { link.transmitBlock }
 
     // MARK: - Abschalten
 

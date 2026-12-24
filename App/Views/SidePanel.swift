@@ -126,12 +126,13 @@ private struct SourceSection: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("quelle-art")
 
+            if model.source.kind == .pluto { PlutoPicker() }
             if model.source.kind == .file {
                 if model.source.file == nil {
                     Text("Wähl unter „Aufnahmen“ eine Aufnahme aus.").font(.caption).foregroundStyle(.secondary)
                 }
                 PlaybackControl()
-            } else if model.source.kind != .simulation {
+            } else if model.source.kind != .simulation, !model.source.isRemotePluto {
                 HStack {
                     TextField("Adresse", text: $host)
                         .keyboardType(.URL)
@@ -155,7 +156,7 @@ private struct SourceSection: View {
                     : "127.0.0.1 erreicht RTLBridge auf diesem iPad. Dort muss der Server laufen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else {
+            } else if model.source.kind == .simulation {
                 Text("Erfundene Sender zum Ausprobieren, ohne Empfänger.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -170,6 +171,13 @@ private struct SourceSection: View {
 
             if model.source.kind != .file { deviceOptions }
             if model.source.kind.hasStickOptions { stickOptions }
+            if model.status.delivery < 0.95 {
+                Label("Die Verbindung schafft nur \(Int(model.status.delivery * 100)) % der Daten. Wähl eine kleinere Abtastrate.",
+                      systemImage: "wifi.exclamationmark")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("netz-zu-langsam")
+            }
             if model.status.droppedBytes > 0 {
                 Label("Daten verworfen: \(model.status.droppedBytes / 1_024) KiB", systemImage: "exclamationmark.triangle")
                     .font(.caption)
